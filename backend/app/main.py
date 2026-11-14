@@ -25,7 +25,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from . import config, fusion, store
+from . import config, demo_fixtures, fusion, store
 from .evaluation.benchmark import compare_strategies, make_demo_dataset
 from .modules.network import sensor as network_sensor
 from .modules.os_monitor import sensor as os_sensor
@@ -126,7 +126,7 @@ def evaluate_benchmark() -> dict[str, Any]:
 
 @app.get("/api/overview")
 def overview() -> dict[str, Any]:
-    data = os_sensor.collect_overview()
+    data = demo_fixtures.overview(os_sensor.collect_overview)
     total, high = store.counts()
     data["incident_count"] = total
     data["high_incident_count"] = high
@@ -135,12 +135,12 @@ def overview() -> dict[str, Any]:
 
 @app.get("/api/processes")
 def processes(limit: int = 100) -> dict[str, Any]:
-    return os_sensor.collect_processes(limit)
+    return demo_fixtures.processes(os_sensor.collect_processes, limit)
 
 
 @app.get("/api/ports")
 def ports() -> dict[str, Any]:
-    return os_sensor.collect_listeners()
+    return demo_fixtures.ports(os_sensor.collect_listeners)
 
 
 # ---------------------------------------------------------------------------

@@ -54,6 +54,18 @@ def test_overview_keeps_legacy_shape(client: TestClient) -> None:
 
 
 def test_processes_respects_limit(client: TestClient) -> None:
+def test_demo_fixture_mode_preserves_dashboard_response_shapes(
+    client: TestClient, monkeypatch
+) -> None:
+    monkeypatch.setenv("CEREBRUS_DEMO_FIXTURES", "1")
+
+    overview = client.get("/api/overview").json()
+    processes = client.get("/api/processes?limit=2").json()
+    ports = client.get("/api/ports").json()
+
+    assert overview["hostname"] == "Cerebrus Demo Host"
+    assert "incident_count" in overview
+    assert len(processes["items"]) == 2
     data = client.get("/api/processes?limit=5").json()
     assert len(data["items"]) <= 5
 

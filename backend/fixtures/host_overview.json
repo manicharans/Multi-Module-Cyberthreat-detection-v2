@@ -1,0 +1,15 @@
+{
+  "hostname": "Cerebrus Demo Host",
+  "platform": "Fictional local host fixture",
+  "cpu_percent": 22.4,
+  "memory_percent": 57.8,
+  "memory_used_gb": 9.25,
+  "memory_total_gb": 16.0,
+  "disk_percent": 48.1,
+  "process_count": 5,
+  "boot_time": "2025-01-10T08:00:00+00:00",
+  "updated_at": null,
+  "collection_notes": [
+    "Fictional demo fixture; this is not telemetry collected from the current host."
+  ]
+}

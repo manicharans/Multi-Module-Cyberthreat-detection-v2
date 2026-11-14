@@ -1,0 +1,47 @@
+{
+  "items": [
+    {
+      "pid": 8101,
+      "name": "[fixture] Cerebrus Sensor",
+      "username": "demo-fixture",
+      "memory_mb": 148.2,
+      "status": "running",
+      "created_at": "2025-01-10T08:05:00+00:00"
+    },
+    {
+      "pid": 8102,
+      "name": "[fixture] Browser",
+      "username": "demo-fixture",
+      "memory_mb": 822.6,
+      "status": "sleeping",
+      "created_at": "2025-01-10T08:06:00+00:00"
+    },
+    {
+      "pid": 8103,
+      "name": "[fixture] Python Worker",
+      "username": "demo-fixture",
+      "memory_mb": 364.1,
+      "status": "sleeping",
+      "created_at": "2025-01-10T08:07:00+00:00"
+    },
+    {
+      "pid": 8104,
+      "name": "[fixture] System Service",
+      "username": "demo-fixture",
+      "memory_mb": 92.4,
+      "status": "running",
+      "created_at": "2025-01-10T08:08:00+00:00"
+    },
+    {
+      "pid": 8105,
+      "name": "[fixture] Browser Helper",
+      "username": "demo-fixture",
+      "memory_mb": 47.8,
+      "status": "sleeping",
+      "created_at": "2025-01-10T08:09:00+00:00"
+    }
+  ],
+  "count": 5,
+  "hidden_by_permissions": 0,
+  "updated_at": null
+}
