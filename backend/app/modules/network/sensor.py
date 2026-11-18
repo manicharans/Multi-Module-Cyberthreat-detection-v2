@@ -24,6 +24,8 @@ from typing import Any
 import psutil
 
 from ... import config
+from ...ml.telemetry_anomaly import score_anomaly
+from ...ml.telemetry_features import build_network_features
 from ...schema import Finding, ModuleSignal
 
 # Loopback and link-local traffic is not interesting for intrusion detection.
@@ -254,6 +256,30 @@ def analyse(snapshot: dict[str, Any] | None = None) -> ModuleSignal:
             )
 
     score = min(1.0, sum(f.weight for f in findings) / 2.4)
+    ml_features = build_network_features(snapshot)
+    ml_result = score_anomaly(config.MODULE_NETWORK, ml_features)
+    if ml_result is not None and ml_result["is_anomaly"]:
+        findings.append(
+            Finding(
+                rule_id="NET.ML.BASELINE_ANOMALY",
+                title="Network metadata differs from its learned baseline",
+                detail=(
+                    "An Isolation Forest trained on collected benign connection metadata "
+                    "flagged this sample as an outlier. An anomaly is not evidence of "
+                    "malicious activity."
+                ),
+                observation={
+                    "anomaly_value": round(ml_result["anomaly_value"], 6),
+                    "decision_threshold": round(
+                        ml_result["decision_threshold"], 6
+                    ),
+                    "risk_score": round(ml_result["risk_score"], 4),
+                    "baseline_samples": ml_result["baseline_samples"],
+                },
+                weight=0.0,
+            )
+        )
+        score = max(score, ml_result["risk_score"])
 
     confidence = 0.75
     if snapshot.get("unattributed"):
@@ -283,6 +309,8 @@ def analyse(snapshot: dict[str, Any] | None = None) -> ModuleSignal:
             "established_count": len(established),
             "listener_count": len(listeners),
             "distinct_remote_endpoints": distinct,
+            "ml_features": ml_features,
+            "ml_model": ml_result,
             "scope": "connection metadata only; no payload inspection",
         },
     )

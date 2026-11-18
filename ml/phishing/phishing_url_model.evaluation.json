@@ -1,0 +1,55 @@
+{
+  "model_name": "phiusiil-url-char-ngram",
+  "dataset": "PhiUSIIL Phishing URL Dataset",
+  "dataset_rows": 235795,
+  "labels": {
+    "0": "phishing",
+    "1": "legitimate"
+  },
+  "decision_threshold": 0.35619612962467817,
+  "evaluation": {
+    "sample_count": 46721,
+    "decision_threshold": 0.356196,
+    "accuracy": 0.9967,
+    "false_positive_rate": 0.0006,
+    "precision_phishing": 0.9992,
+    "recall_phishing": 0.9929,
+    "f1_phishing": 0.9961,
+    "roc_auc_phishing": 0.9987,
+    "brier_score_phishing": 0.0032,
+    "confusion_matrix_labels_0_1": [
+      [
+        19658,
+        140
+      ],
+      [
+        15,
+        26908
+      ]
+    ],
+    "split": "60/10/10/20 grouped by Domain: train/calibration/threshold-validation/test; no domain overlap",
+    "training_count": 142526,
+    "calibration_count": 23370,
+    "threshold_validation_count": 23178,
+    "validation_threshold_metrics": {
+      "precision_phishing": 0.9998,
+      "recall_phishing": 0.9936,
+      "f1_phishing": 0.9967,
+      "false_positive_rate": 0.0001
+    },
+    "training_domains": 132051,
+    "calibration_domains": 22008,
+    "validation_domains": 22009,
+    "test_domains": 44018,
+    "calibration_method": "sigmoid",
+    "validation_brier_score_phishing": 0.003,
+    "threshold_selection": "Maximum phishing F1 on the separate grouped validation partition; test partition was not used for threshold selection."
+  },
+  "calibration": {
+    "method": "sigmoid",
+    "fit_partition": "calibration",
+    "probability_quality_metric": "Brier score"
+  },
+  "scikit_learn_version": "1.7.2",
+  "trained_at": "2026-11-14T06:07:07.264464+00:00"
+}

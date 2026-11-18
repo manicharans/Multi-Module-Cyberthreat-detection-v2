@@ -1,0 +1,136 @@
+{
+  "dataset_id": "cerebrus-synthetic-fusion-v1",
+  "is_synthetic": true,
+  "real_world_performance_claim": false,
+  "result_context": "Test metrics are calculated on the untouched test partition of a deterministic synthetic dataset. Threshold selection used only the separate validation partition. These are not real-world results.",
+  "sample_count": 300,
+  "training_count": 180,
+  "validation_count": 60,
+  "test_count": 60,
+  "holdout_count": 60,
+  "label_counts": {
+    "benign": 100,
+    "uncertain": 100,
+    "malicious": 100
+  },
+  "split": "stratified 60%/20%/20% train/validation/test",
+  "random_seed": 4211,
+  "split_label_counts": {
+    "train": {
+      "benign": 60,
+      "uncertain": 60,
+      "malicious": 60
+    },
+    "validation": {
+      "benign": 20,
+      "uncertain": 20,
+      "malicious": 20
+    },
+    "test": {
+      "benign": 20,
+      "uncertain": 20,
+      "malicious": 20
+    }
+  },
+  "threshold_selection": {
+    "positive_class": "malicious",
+    "method": "maximize validation F1 subject to validation FPR cap",
+    "validation_fpr_cap": 0.012,
+    "selected_threshold": 0.47096093,
+    "validation_metrics": {
+      "precision": 1.0,
+      "recall": 0.9,
+      "f1": 0.9474,
+      "false_positive_rate": 0.0,
+      "false_positives": 0,
+      "true_negatives": 40
+    },
+    "validation_multiclass_accuracy": 0.9
+  },
+  "headline_metrics": {
+    "accuracy": 0.8167,
+    "macro_f1": 0.8157,
+    "malicious_precision": 0.9375,
+    "malicious_recall": 0.75,
+    "malicious_f1": 0.8333,
+    "malicious_false_positive_rate": 0.025,
+    "positive_class": "malicious",
+    "false_positive_rate_definition": "False malicious predictions divided by all non-malicious test examples; benign and uncertain are both treated as non-malicious."
+  },
+  "metrics": {
+    "accuracy": 0.8167,
+    "macro_f1": 0.8157,
+    "confusion_matrix": [
+      [
+        19,
+        1,
+        0
+      ],
+      [
+        4,
+        15,
+        1
+      ],
+      [
+        1,
+        4,
+        15
+      ]
+    ],
+    "confusion_matrix_labels": [
+      "benign",
+      "uncertain",
+      "malicious"
+    ],
+    "per_class": {
+      "benign": {
+        "precision": 0.7916666666666666,
+        "recall": 0.95,
+        "f1-score": 0.8636363636363636,
+        "support": 20.0
+      },
+      "uncertain": {
+        "precision": 0.75,
+        "recall": 0.75,
+        "f1-score": 0.75,
+        "support": 20.0
+      },
+      "malicious": {
+        "precision": 0.9375,
+        "recall": 0.75,
+        "f1-score": 0.8333333333333334,
+        "support": 20.0
+      },
+      "accuracy": 0.8166666666666667,
+      "macro avg": {
+        "precision": 0.8263888888888888,
+        "recall": 0.8166666666666668,
+        "f1-score": 0.8156565656565657,
+        "support": 60.0
+      },
+      "weighted avg": {
+        "precision": 0.8263888888888888,
+        "recall": 0.8166666666666667,
+        "f1-score": 0.8156565656565656,
+        "support": 60.0
+      }
+    }
+  },
+  "model": "demo-only multinomial logistic regression",
+  "feature_names": [
+    "os_monitor_score",
+    "os_monitor_confidence",
+    "os_monitor_available",
+    "network_score",
+    "network_confidence",
+    "network_available",
+    "phishing_score",
+    "phishing_confidence",
+    "phishing_available",
+    "qr_score",
+    "qr_confidence",
+    "qr_available"
+  ],
+  "production_model": false,
+  "disclaimer": "This artifact demonstrates a fusion-model training workflow only. Synthetic labels and scores do not establish detector performance and must not replace the live rule-based fusion engine."
+}

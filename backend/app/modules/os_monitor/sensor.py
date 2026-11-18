@@ -18,6 +18,8 @@ from typing import Any
 import psutil
 
 from ... import config
+from ...ml.telemetry_anomaly import score_anomaly
+from ...ml.telemetry_features import build_os_features
 from ...schema import Finding, ModuleSignal
 
 # psutil raises AccessDenied per-item on Windows when the caller does not hold
@@ -297,6 +299,34 @@ def analyse(listeners: dict[str, Any] | None = None) -> ModuleSignal:
             )
 
     score = min(1.0, sum(f.weight for f in findings) / 2.2)
+    ml_features = build_os_features(overview, listeners)
+    ml_result = (
+        None
+        if listeners.get("collection_blocked")
+        else score_anomaly(config.MODULE_OS, ml_features)
+    )
+    if ml_result is not None and ml_result["is_anomaly"]:
+        findings.append(
+            Finding(
+                rule_id="OS.ML.BASELINE_ANOMALY",
+                title="Host telemetry differs from its learned baseline",
+                detail=(
+                    "An Isolation Forest trained on collected benign host telemetry "
+                    "flagged this sample as an outlier. An anomaly is not evidence of "
+                    "malicious activity."
+                ),
+                observation={
+                    "anomaly_value": round(ml_result["anomaly_value"], 6),
+                    "decision_threshold": round(
+                        ml_result["decision_threshold"], 6
+                    ),
+                    "risk_score": round(ml_result["risk_score"], 4),
+                    "baseline_samples": ml_result["baseline_samples"],
+                },
+                weight=0.0,
+            )
+        )
+        score = max(score, ml_result["risk_score"])
 
     # Confidence is lower when collection was incomplete, so an incomplete view
     # cannot produce a confident verdict on its own.
@@ -328,6 +358,8 @@ def analyse(listeners: dict[str, Any] | None = None) -> ModuleSignal:
             "disk_percent": overview["disk_percent"],
             "process_count": overview["process_count"],
             "listener_count": listeners.get("count", 0),
+            "ml_features": ml_features,
+            "ml_model": ml_result,
         },
     )
 

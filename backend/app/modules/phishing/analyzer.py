@@ -1,10 +1,10 @@
-﻿"""Phishing module: transparent heuristics over text, URLs, and .eml files.
+"""Phishing rules and offline URL classification for text, URLs, and .eml files.
 
-Design constraint: no model, no black-box score. Every signal is a named rule
-with the raw string fragment that triggered it, so a reviewer can argue with a
-verdict. A keyword hit is a low-weight signal on purpose; most real emails are
-benign and contain some of these words, which is exactly why a phishing verdict
-is not allowed to rest on this module alone.
+Rule findings remain named and evidence-backed. The separate URL classifier
+adds a probability signal for submitted links; it does not fetch or open them.
+A keyword hit is a low-weight signal on purpose: most real emails are benign
+and contain some of these words, which is why a phishing verdict should not
+rest on one message heuristic.
 
 Input is user-submitted. There is no mailbox connection: that would need
 credentials and a live account, and a reviewer demo should not depend on either.
@@ -21,6 +21,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from ... import config
+from ...ml.phishing import predictor as phishing_predictor
 from ...schema import Finding, ModuleSignal
 
 MAX_INPUT_CHARS = 200_000
@@ -29,6 +30,10 @@ MAX_URLS_SCANNED = 25
 _URL_RE = re.compile(r"\bhttps?://[^\s<>\"'\)\]]+", re.IGNORECASE)
 _HOMES = ("microsoft", "apple", "google", "amazon", "netflix", "paypal", "linkedin")
 _REPLY_MISMATCH_MARKERS = ("reply-to",)
+
+
+def _round_optional_probability(value: Any) -> float | None:
+    return round(value, 4) if value is not None else None
 
 
 @dataclass
@@ -489,6 +494,41 @@ def analyse(data: PhishingInput) -> ModuleSignal:
         url_findings.extend(analyse_url(url))
     findings.extend(url_findings)
 
+    model_predictions = phishing_predictor.predict_urls(urls[:MAX_URLS_SCANNED])
+    if urls and not model_predictions:
+        model_status = phishing_predictor.model_status()
+        if model_status["status"] == "unavailable":
+            notes.append(f"ML URL classifier unavailable: {model_status['detail']}")
+        else:
+            raise RuntimeError("The loaded Olaroti phishing model returned no predictions.")
+    elif any(prediction.get("model_applied") for prediction in model_predictions):
+        notes.append(
+            "Olaroti Random Forest probabilities are supporting evidence, not calibrated "
+            "confidence. Reported validation metrics are dataset-specific, not live accuracy."
+        )
+        for prediction in model_predictions:
+            if prediction["decision"] == "phishing":
+                findings.append(
+                    Finding(
+                        rule_id="PHISH.ML.OLAROTI",
+                        title="Olaroti ML classifier predicts phishing",
+                        detail=(
+                            "The Olaroti Random Forest classified this URL as phishing. "
+                            "Its probability is supporting evidence only and is not a "
+                            "validated decision threshold or proof of phishing."
+                        ),
+                        observation={
+                            "url": prediction["url"],
+                            "predicted_class": prediction["predicted_class"],
+                            "prediction": prediction["prediction"],
+                            "phishing_probability": prediction["phishing_probability"],
+                            "benign_probability": prediction["benign_probability"],
+                            "model": prediction["model"],
+                        },
+                        weight=0.85,
+                    )
+                )
+
     if len(urls) > MAX_URLS_SCANNED:
         notes.append(
             f"{len(urls)} links were present; only the first {MAX_URLS_SCANNED} were analysed."
@@ -506,16 +546,21 @@ def analyse(data: PhishingInput) -> ModuleSignal:
         raw_score += finding.weight * config.PHISHING_SCORE_PER_SIGNAL
     score = min(config.PHISHING_SCORE_CAP, raw_score)
 
-    if not findings:
+    heuristic_findings = [
+        finding for finding in findings if finding.rule_id != "PHISH.ML.OLAROTI"
+    ]
+    if not heuristic_findings:
         notes.append(
-            "No phishing heuristics matched. This is not a guarantee of legitimacy: a "
+            "No rule-based phishing heuristics matched. This is not a guarantee of legitimacy: a "
             "well-crafted message can avoid every rule here, and a compromised real "
             "account would pass this check."
         )
 
     # Confidence reflects evidence quality, not suspicion. Several independent
     # rule families hitting is more trustworthy than one keyword match.
-    rule_families = {f.rule_id.rsplit(".", 1)[0] for f in findings}
+    rule_families = {
+        finding.rule_id.rsplit(".", 1)[0] for finding in heuristic_findings
+    }
     confidence = 0.55
     if len(rule_families) >= 3:
         confidence = 0.85
@@ -538,7 +583,11 @@ def analyse(data: PhishingInput) -> ModuleSignal:
         confidence=round(confidence, 4),
         is_derived=data.origin is not None,
         derived_from=data.origin,
-        collector="transparent heuristics (no model)",
+        collector=(
+            "transparent phishing rules + Olaroti Random Forest"
+            if model_predictions
+            else "transparent heuristics"
+        ),
         notes=notes,
         telemetry={
             "source_kind": data.source_kind,
@@ -546,6 +595,23 @@ def analyse(data: PhishingInput) -> ModuleSignal:
             "attachment_count": len(data.attachments),
             "rule_families_triggered": sorted(rule_families),
             "from_domain": sender_domain or None,
+            "ml_url_predictions": [
+                {
+                    "url": prediction["url"],
+                    "predicted_class": prediction["predicted_class"],
+                    "prediction": prediction["prediction"],
+                    "phishing_probability": _round_optional_probability(
+                        prediction["phishing_probability"]
+                    ),
+                    "benign_probability": _round_optional_probability(
+                        prediction["benign_probability"]
+                    ),
+                    "decision": prediction["decision"],
+                    "model": prediction["model"],
+                    "model_applied": prediction.get("model_applied", True),
+                }
+                for prediction in model_predictions
+            ],
         },
     )
 

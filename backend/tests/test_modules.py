@@ -75,7 +75,19 @@ def test_javascript_payload_is_flagged() -> None:
     assert "QR.PAYLOAD.JAVASCRIPT_SCHEME" in {f.rule_id for f in signal.findings}
 
 
-def test_benign_plain_image_reports_no_code_with_low_confidence() -> None:
+def test_benign_plain_image_reports_no_code_with_low_confidence(monkeypatch) -> None:
+    monkeypatch.setattr(
+        scanner.image_steganography,
+        "predict_stego",
+        lambda _image: {
+            "model": "test-model",
+            "dataset": "test dataset",
+            "stego_score": 0.1,
+            "decision_threshold": 0.5,
+            "decision": "cover",
+            "risk_score": 0.0,
+        },
+    )
     signal, _ = scanner.analyse_image_bytes(make_plain_image(), "plain.png")
     assert signal.telemetry["decoded_payloads"] == []
     assert signal.confidence <= 0.25
@@ -111,7 +123,48 @@ def test_invalid_base64_is_handled() -> None:
 def test_logo_capability_is_labelled_unavailable() -> None:
     capability = scanner.logo_capability()
     assert capability["state"] == "unavailable"
-    assert "not implemented" in capability["note"]
+    assert "not brands or logos" in capability["note"]
+
+
+def test_steganography_finding_is_added_for_positive_model_result(monkeypatch) -> None:
+    monkeypatch.setattr(
+        scanner.image_steganography,
+        "predict_stego",
+        lambda _image: {
+            "model": "test-model",
+            "dataset": "test dataset",
+            "stego_score": 0.9,
+            "decision_threshold": 0.5,
+            "decision": "stego",
+            "risk_score": 0.8,
+        },
+    )
+
+    signal, _ = scanner.analyse_image_bytes(make_plain_image(), "stego.png")
+
+    assert "IMAGE.ML.STEGANOGRAPHY" in {finding.rule_id for finding in signal.findings}
+    assert signal.telemetry["image_steganography"]["decision"] == "stego"
+    assert signal.score == pytest.approx(config.IMAGE_STEGO_SCORE_CAP)
+    assert signal.score < config.SINGLE_SIGNAL_ALERT_FLOOR
+    assert signal.confidence == config.IMAGE_STEGO_REVIEW_CONFIDENCE
+
+
+def test_unavailable_steganography_candidate_is_explained_in_signal(monkeypatch) -> None:
+    detail = "The trained candidate did not meet the grouped test-set deployment gate."
+    monkeypatch.setattr(scanner.image_steganography, "predict_stego", lambda _image: None)
+    monkeypatch.setattr(
+        scanner.image_steganography,
+        "model_status",
+        lambda: {"status": "unavailable", "detail": detail},
+    )
+
+    signal, _ = scanner.analyse_image_bytes(make_plain_image(), "candidate.png")
+
+    assert signal.telemetry["image_steganography"] == {
+        "status": "unavailable",
+        "detail": detail,
+    }
+    assert detail in signal.notes
 
 
 # ---------------------------------------------------------------------------

@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  Activity, AlertTriangle, ArrowDownToLine, BarChart3, Cpu, Database, HardDrive,
+  Activity, AlertTriangle, ArrowDownToLine, Cpu, HardDrive,
   Laptop, Network, RefreshCw, ShieldCheck, ShieldAlert, Terminal, Users,
-  Zap, CheckCircle2, Clock3
+  CheckCircle2, Clock3, Database
 } from "lucide-react";
+import { ModelOutput, MultimodalOutput, ResultOutput, StructuredDetails } from "./ResultDetails.jsx";
 import "./styles.css";
 
 const API = "http://127.0.0.1:8000/api";
@@ -39,85 +40,31 @@ function Severity({ level }) {
   </span>;
 }
 
-function summarizeResult(result) {
-  if (!result) return { status: "idle", score: "—", confidence: "—", label: "No result yet" };
-
-  if (result.verdicts && result.verdicts.length) {
-    const top = result.verdicts[0];
-    return {
-      status: top.decision || "review",
-      score: Number(top.final_score ?? 0).toFixed(2),
-      confidence: Number(top.confidence ?? 0).toFixed(2),
-      label: top.subject || "Fused verdict",
-    };
-  }
-
-  if (result.signal) {
-    const score = Number(result.signal.score ?? 0).toFixed(2);
-    const confidence = Number(result.signal.confidence ?? 0).toFixed(2);
-    return {
-      status: Number(result.signal.score ?? 0) >= 0.7 ? "alert" : Number(result.signal.score ?? 0) >= 0.35 ? "review" : "clear",
-      score,
-      confidence,
-      label: result.signal.subject || result.module || "Signal",
-    };
-  }
-
-  if (result.module && typeof result.score !== "undefined") {
-    return {
-      status: Number(result.score) >= 0.7 ? "alert" : Number(result.score) >= 0.35 ? "review" : "clear",
-      score: Number(result.score).toFixed(2),
-      confidence: Number(result.confidence ?? 0).toFixed(2),
-      label: result.module,
-    };
-  }
-
-  if (Array.isArray(result.signals) && result.signals.length) {
-    const top = result.signals[0];
-    return {
-      status: Number(top.score ?? 0) >= 0.7 ? "alert" : Number(top.score ?? 0) >= 0.35 ? "review" : "clear",
-      score: Number(top.score ?? 0).toFixed(2),
-      confidence: Number(top.confidence ?? 0).toFixed(2),
-      label: top.subject || result.module || "Signal",
-    };
-  }
-
-  return { status: "idle", score: "—", confidence: "—", label: "Result" };
-}
-
 function App() {
   const [overview, setOverview] = useState(null);
   const [processes, setProcesses] = useState([]);
   const [ports, setPorts] = useState([]);
   const [incidents, setIncidents] = useState([]);
-  const [benchmark, setBenchmark] = useState(null);
   const [tab, setTab] = useState("overview");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [lastUpdated, setLastUpdated] = useState(null);
-  const [phishingForm, setPhishingForm] = useState({
-    subject: "Your PayPal account will be suspended",
-    body: "Verify now: http://paypa1.com.secure-verify.top/login",
-    sender: "PayPal Security <no-reply@paypa1-verification.top>",
+  const [detectionWorkflow, setDetectionWorkflow] = useState("url");
+  const [urlInput, setUrlInput] = useState("");
+  const [imageFileName, setImageFileName] = useState("upload.png");
+  const [imageBase64, setImageBase64] = useState("");
+  const [detectionResults, setDetectionResults] = useState({
+    url: null, image: null, fusion: null, os: null, network: null,
   });
-  const [scanForm, setScanForm] = useState({
-    subject: "Your PayPal account will be suspended",
-    body: "Verify now: http://paypa1.com.secure-verify.top/login",
-    sender: "PayPal Security <no-reply@paypa1-verification.top>",
-  });
-  const [qrFileName, setQrFileName] = useState("upload.png");
-  const [qrBase64, setQrBase64] = useState("");
-  const [moduleResults, setModuleResults] = useState({ network: null, phishing: null, qr: null, fused: null });
 
   const refresh = useCallback(async () => {
     setBusy(true);
     try {
-      const [o, p, n, i, b] = await Promise.all([
+      const [o, p, n, i] = await Promise.all([
         request("/overview"), request("/processes?limit=100"),
         request("/ports"), request("/incidents?limit=100"),
-        request("/evaluate/benchmark"),
       ]);
-      setOverview(o); setProcesses(p.items); setPorts(n.items); setIncidents(i.items); setBenchmark(b);
+      setOverview(o); setProcesses(p.items); setPorts(n.items); setIncidents(i.items);
       setLastUpdated(new Date()); setError("");
     } catch (e) {
       setError(`Cannot reach the API. Start FastAPI on port 8000. Details: ${e.message}`);
@@ -130,11 +77,6 @@ function App() {
     return () => clearInterval(timer);
   }, [refresh]);
 
-  async function testAlert() {
-    try { await request("/incidents/test", { method: "POST" }); await refresh(); setTab("incidents"); }
-    catch (e) { setError(`Could not create demo alert: ${e.message}`); }
-  }
-
   function exportReport() {
     window.open(`${API}/export`, "_blank", "noopener,noreferrer");
   }
@@ -145,7 +87,6 @@ function App() {
     ["processes", "Processes", Terminal],
     ["ports", "Listening ports", Network],
     ["incidents", "Incidents", ShieldAlert],
-    ["benchmark", "Evaluation", BarChart3],
   ];
 
   const readFileAsBase64 = (file) => new Promise((resolve, reject) => {
@@ -162,73 +103,60 @@ function App() {
   async function runNetworkTest() {
     try {
       const data = await request("/detect/network");
-      setModuleResults((prev) => ({ ...prev, network: data }));
+      setDetectionResults((prev) => ({ ...prev, network: data }));
       setError("");
     } catch (e) {
       setError(`Network check failed: ${e.message}`);
     }
   }
 
-  async function runPhishingTest() {
+  async function runOsTest() {
     try {
-      const data = await request("/detect/phishing", {
-        method: "POST",
-        body: JSON.stringify({
-          subject: phishingForm.subject,
-          body: phishingForm.body,
-          sender: phishingForm.sender,
-        }),
-      });
-      setModuleResults((prev) => ({ ...prev, phishing: data }));
+      const data = await request("/detect/os");
+      setDetectionResults((prev) => ({ ...prev, os: data }));
       setError("");
     } catch (e) {
-      setError(`Phishing check failed: ${e.message}`);
+      setError(`OS check failed: ${e.message}`);
     }
   }
 
-  async function runQrTest() {
+  async function runDetection(workflow) {
     try {
-      if (!qrBase64) {
-        setError("Upload a QR image first before running the QR detector.");
+      if (workflow === "url" && !urlInput.trim()) {
+        setError("Enter a URL before running URL analysis.");
         return;
       }
-      const data = await request("/detect/qr", {
-        method: "POST",
-        body: JSON.stringify({ image_base64: qrBase64, filename: qrFileName }),
-      });
-      setModuleResults((prev) => ({ ...prev, qr: data }));
-      setError("");
-    } catch (e) {
-      setError(`QR scan failed: ${e.message}`);
-    }
-  }
-
-  async function runFusedScan() {
-    try {
+      if (workflow === "image" && !imageBase64) {
+        setError("Choose an image before running image analysis.");
+        return;
+      }
+      if (workflow === "fusion" && !urlInput.trim() && !imageBase64) {
+        setError("Enter a URL, choose an image, or provide both for fusion.");
+        return;
+      }
+      const body = { workflow, filename: imageFileName };
+      if (workflow !== "image" && urlInput.trim()) body.url = urlInput.trim();
+      if (workflow !== "url" && imageBase64) body.image_base64 = imageBase64;
       const data = await request("/detect/scan", {
         method: "POST",
-        body: JSON.stringify({
-          persist: false,
-          payload: {
-            subject: scanForm.subject,
-            body: scanForm.body,
-            sender: scanForm.sender,
-          },
-        }),
+        body: JSON.stringify(body),
       });
-      setModuleResults((prev) => ({ ...prev, fused: data }));
+      setDetectionResults((prev) => ({
+        ...prev,
+        [workflow]: workflow === "fusion" ? data : data.result,
+      }));
       setError("");
     } catch (e) {
-      setError(`Fused scan failed: ${e.message}`);
+      setError(`${workflow[0].toUpperCase()}${workflow.slice(1)} analysis failed: ${e.message}`);
     }
   }
 
-  async function handleQrUpload(event) {
+  async function handleImageUpload(event) {
     const file = event.target.files?.[0];
     if (!file) return;
     const base64 = await readFileAsBase64(file);
-    setQrFileName(file.name);
-    setQrBase64(base64);
+    setImageFileName(file.name);
+    setImageBase64(base64);
     setError("");
   }
 
@@ -240,7 +168,7 @@ function App() {
       </div>
       <div className="workspace-label">WORKSPACE</div>
       <nav>
-        {nav.map(([id, label, Icon]) => <button key={id} className={`nav-item ${tab === id ? "active" : ""}`} onClick={() => setTab(id)}>
+        {nav.map(([id, label, Icon]) => <button key={id} className={`nav-item ${tab === id ? "active" : ""}`} onClick={() => setTab(id)} title={label} aria-label={label} aria-current={tab === id ? "page" : undefined}>
           <Icon size={18}/><span>{label}</span>
           {id === "incidents" && incidents.length > 0 && <em>{incidents.length}</em>}
         </button>)}
@@ -271,7 +199,6 @@ function App() {
           </div>
           <div className="heading-actions">
             <button className="btn secondary" onClick={exportReport}><ArrowDownToLine size={16}/> Export report</button>
-            <button className="btn primary" onClick={testAlert}><Zap size={16}/> Run demo alert</button>
           </div>
         </div>
 
@@ -333,104 +260,154 @@ function App() {
         </section>}
 
         {tab === "detection" && <section className="panel table-panel detection-panel">
-          <div className="panel-head"><div><h2>Detection lab</h2><p>Run the network, phishing, OCR, and multimodal checks directly</p></div><span className="table-count">Live API</span></div>
-
-          <div className="detection-grid">
-            <div className="module-box">
-              <div className="module-head"><h3>Network</h3><button className="btn secondary" onClick={runNetworkTest}>Run test</button></div>
-              <p>Passive network view from the current host.</p>
-              <div className="result-summary">
-                {(() => {
-                  const summary = summarizeResult(moduleResults.network);
-                  return <>
-                    <div className={`status-pill ${summary.status}`}>{summary.status}</div>
-                    <div className="summary-line"><span>Score</span><strong>{summary.score}</strong></div>
-                    <div className="summary-line"><span>Confidence</span><strong>{summary.confidence}</strong></div>
-                    <div className="summary-line"><span>Target</span><strong>{summary.label}</strong></div>
-                  </>;
-                })()}
-              </div>
-              {moduleResults.network ? <pre>{JSON.stringify(moduleResults.network, null, 2)}</pre> : <div className="empty-module">No network result yet.</div>}
+          <div className="panel-head">
+            <div>
+              <h2>Detection workspace</h2>
+              <p>Analyze a URL or image independently, or explicitly choose URL + image fusion.</p>
             </div>
+            <span className="table-count">Three workflows</span>
+          </div>
 
-            <div className="module-box">
-              <div className="module-head"><h3>Phishing</h3><button className="btn secondary" onClick={runPhishingTest}>Run test</button></div>
-              <textarea
-                value={phishingForm.body}
-                onChange={(e) => setPhishingForm((prev) => ({ ...prev, body: e.target.value }))}
-                placeholder="Message body"
-              />
-              <input
-                value={phishingForm.subject}
-                onChange={(e) => setPhishingForm((prev) => ({ ...prev, subject: e.target.value }))}
-                placeholder="Subject"
-              />
-              <input
-                value={phishingForm.sender}
-                onChange={(e) => setPhishingForm((prev) => ({ ...prev, sender: e.target.value }))}
-                placeholder="Sender"
-              />
-              <div className="result-summary">
-                {(() => {
-                  const summary = summarizeResult(moduleResults.phishing);
-                  return <>
-                    <div className={`status-pill ${summary.status}`}>{summary.status}</div>
-                    <div className="summary-line"><span>Score</span><strong>{summary.score}</strong></div>
-                    <div className="summary-line"><span>Confidence</span><strong>{summary.confidence}</strong></div>
-                    <div className="summary-line"><span>Target</span><strong>{summary.label}</strong></div>
-                  </>;
-                })()}
+          <div className="workflow-tabs" role="tablist" aria-label="Detection workflows">
+            {[
+              ["url", "URL Analysis"],
+              ["image", "Image Analysis"],
+              ["fusion", "URL + Image Fusion"],
+            ].map(([id, label]) => <button
+              key={id}
+              id={`workflow-tab-${id}`}
+              className={`workflow-tab ${detectionWorkflow === id ? "active" : ""}`}
+              type="button"
+              role="tab"
+              aria-selected={detectionWorkflow === id}
+              aria-controls={`workflow-panel-${id}`}
+              onClick={() => setDetectionWorkflow(id)}
+            >{label}</button>)}
+          </div>
+
+          <div
+            className="workflow-panel"
+            id={`workflow-panel-${detectionWorkflow}`}
+            role="tabpanel"
+            aria-labelledby={`workflow-tab-${detectionWorkflow}`}
+          >
+            {detectionWorkflow === "url" && <div className="module-box">
+              <div className="module-head">
+                <div>
+                  <h3>Phishing URL analysis</h3>
+                  <p>Existing character n-gram classifier with calibrated probability output.</p>
+                </div>
+                <button className="btn primary" type="button" onClick={() => runDetection("url")}>
+                  <ShieldCheck size={14}/> Analyze URL
+                </button>
               </div>
-              {moduleResults.phishing ? <pre>{JSON.stringify(moduleResults.phishing, null, 2)}</pre> : <div className="empty-module">No phishing result yet.</div>}
+              <label className="form-field">
+                <span>URL</span>
+                <input
+                  type="text"
+                  aria-label="URL to analyze"
+                  value={urlInput}
+                  onChange={(event) => setUrlInput(event.target.value)}
+                  placeholder="https://example.org"
+                />
+              </label>
+              <ModelOutput
+                result={detectionResults.url}
+                title="Phishing URL model"
+                emptyText="Submit a URL to see its model prediction and evidence."
+              />
+            </div>}
+
+            {detectionWorkflow === "image" && <div className="module-box">
+              <div className="module-head">
+                <div>
+                  <h3>Malicious image analysis</h3>
+                  <p>MobileNetV3-Small with RGB resize and ImageNet normalization.</p>
+                </div>
+                <button className="btn primary" type="button" onClick={() => runDetection("image")}>
+                  <ShieldCheck size={14}/> Analyze image
+                </button>
+              </div>
+              <label className="form-field">
+                <span>Image file</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  aria-label="Choose image to analyze"
+                  onChange={handleImageUpload}
+                />
+              </label>
+              <p className="file-name">{imageBase64 ? `Selected: ${imageFileName}` : "Choose an image to begin."}</p>
+              <ModelOutput
+                result={detectionResults.image}
+                title="Malicious image model"
+                emptyText="Upload an image to see its model prediction."
+              />
+            </div>}
+
+            {detectionWorkflow === "fusion" && <div className="module-box module-box-featured">
+              <div className="module-head">
+                <div>
+                  <h3>Phishing + image model-output fusion</h3>
+                  <p>Supply either modality or both. OS and Network signals are not included.</p>
+                </div>
+                <button className="btn primary" type="button" onClick={() => runDetection("fusion")}>
+                  <ShieldCheck size={14}/> Run fusion
+                </button>
+              </div>
+              <label className="form-field">
+                <span>URL (optional)</span>
+                <input
+                  type="text"
+                  aria-label="URL for fusion"
+                  value={urlInput}
+                  onChange={(event) => setUrlInput(event.target.value)}
+                  placeholder="https://example.org"
+                />
+              </label>
+              <label className="form-field">
+                <span>Image (optional)</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  aria-label="Choose image for fusion"
+                  onChange={handleImageUpload}
+                />
+              </label>
+              <p className="file-name">{imageBase64 ? `Selected: ${imageFileName}` : "No image selected."}</p>
+              <MultimodalOutput
+                result={detectionResults.fusion}
+                emptyText="Provide a URL, an image, or both to see model outputs and the fused assessment."
+              />
+            </div>}
+          </div>
+
+          <div className="independent-detectors">
+            <div className="independent-heading">
+              <div>
+                <h3>Independent host detection</h3>
+                <p>These OS and Network checks run separately from URL/image fusion.</p>
+              </div>
             </div>
-
-            <div className="module-box">
-              <div className="module-head"><h3>QR / image</h3><button className="btn secondary" onClick={runQrTest}>Run test</button></div>
-              <input type="file" accept="image/*" onChange={handleQrUpload} />
-              <p className="file-name">File: {qrFileName}</p>
-              <div className="result-summary">
-                {(() => {
-                  const summary = summarizeResult(moduleResults.qr);
-                  return <>
-                    <div className={`status-pill ${summary.status}`}>{summary.status}</div>
-                    <div className="summary-line"><span>Score</span><strong>{summary.score}</strong></div>
-                    <div className="summary-line"><span>Confidence</span><strong>{summary.confidence}</strong></div>
-                    <div className="summary-line"><span>Target</span><strong>{summary.label}</strong></div>
-                  </>;
-                })()}
+            <div className="detection-grid">
+              <div className="module-box">
+                <div className="module-head">
+                  <div><h3>OS threat detection</h3><p>Analyze current host telemetry.</p></div>
+                  <button className="btn secondary" type="button" onClick={runOsTest}>
+                    <RefreshCw size={14}/> Run check
+                  </button>
+                </div>
+                <ResultOutput result={detectionResults.os} emptyText="Run a check to review the host signal." />
               </div>
-              {moduleResults.qr ? <pre>{JSON.stringify(moduleResults.qr, null, 2)}</pre> : <div className="empty-module">Upload an image to decode QR payloads.</div>}
-            </div>
-
-            <div className="module-box">
-              <div className="module-head"><h3>Multimodal scan</h3><button className="btn primary" onClick={runFusedScan}>Run full scan</button></div>
-              <textarea
-                value={scanForm.body}
-                onChange={(e) => setScanForm((prev) => ({ ...prev, body: e.target.value }))}
-                placeholder="Suspicious message body"
-              />
-              <input
-                value={scanForm.subject}
-                onChange={(e) => setScanForm((prev) => ({ ...prev, subject: e.target.value }))}
-                placeholder="Message subject"
-              />
-              <input
-                value={scanForm.sender}
-                onChange={(e) => setScanForm((prev) => ({ ...prev, sender: e.target.value }))}
-                placeholder="Sender"
-              />
-              <div className="result-summary">
-                {(() => {
-                  const summary = summarizeResult(moduleResults.fused);
-                  return <>
-                    <div className={`status-pill ${summary.status}`}>{summary.status}</div>
-                    <div className="summary-line"><span>Score</span><strong>{summary.score}</strong></div>
-                    <div className="summary-line"><span>Confidence</span><strong>{summary.confidence}</strong></div>
-                    <div className="summary-line"><span>Target</span><strong>{summary.label}</strong></div>
-                  </>;
-                })()}
+              <div className="module-box">
+                <div className="module-head">
+                  <div><h3>Network threat detection</h3><p>Analyze passive connection telemetry.</p></div>
+                  <button className="btn secondary" type="button" onClick={runNetworkTest}>
+                    <RefreshCw size={14}/> Run check
+                  </button>
+                </div>
+                <ResultOutput result={detectionResults.network} emptyText="Run a check to review the network signal." />
               </div>
-              {moduleResults.fused ? <pre>{JSON.stringify(moduleResults.fused, null, 2)}</pre> : <div className="empty-module">No fused scan result yet.</div>}
             </div>
           </div>
         </section>}
@@ -438,46 +415,7 @@ function App() {
         {tab === "incidents" && <section className="panel table-panel">
           <div className="panel-head"><div><h2>Incident timeline</h2><p>Persisted events with evidence and severity</p></div><span className="table-count">{incidents.length} total</span></div>
           <IncidentTable items={incidents} expanded />
-          {!incidents.length && <div className="empty-state"><ShieldCheck size={26}/><strong>No incidents recorded</strong><span>Click “Run demo alert” to test the incident workflow.</span></div>}
-        </section>}
-
-        {tab === "benchmark" && <section className="panel table-panel benchmark-panel">
-          <div className="panel-head"><div><h2>Detection benchmark</h2><p>Single-module vs multimodal vs ML-ready proxy</p></div><span className="winner-badge">Winner: {benchmark?.winning_strategy || "—"}</span></div>
-          <div className="benchmark-summary">
-            <div className="benchmark-metric">
-              <span>Dataset size</span>
-              <strong>{benchmark?.dataset_size ?? "—"}</strong>
-            </div>
-            <div className="benchmark-metric">
-              <span>Best accuracy</span>
-              <strong>{benchmark ? Math.max(...Object.values(benchmark.strategies).map(s => s.accuracy)).toFixed(2) : "—"}</strong>
-            </div>
-            <div className="benchmark-metric">
-              <span>Lowest FPR</span>
-              <strong>{benchmark ? Math.min(...Object.values(benchmark.strategies).map(s => s.false_positive_rate)).toFixed(2) : "—"}</strong>
-            </div>
-          </div>
-          <div className="benchmark-list">
-            {benchmark && Object.entries(benchmark.strategies).map(([name, stats]) => {
-              const width = Math.min(100, Math.max(0, stats.accuracy * 100));
-              return <div key={name} className={`strategy-row ${name === benchmark.winning_strategy ? "winner" : ""}`}>
-                <div className="strategy-header">
-                  <div>
-                    <strong>{name.replace("_", " ")}</strong>
-                    <small>{name === benchmark.winning_strategy ? "best observed performance" : "baseline comparison"}</small>
-                  </div>
-                  <span>{stats.accuracy.toFixed(2)}</span>
-                </div>
-                <div className="strategy-bar"><div style={{ width: `${width}%` }} /></div>
-                <div className="strategy-stats">
-                  <span>Precision {stats.precision.toFixed(2)}</span>
-                  <span>Recall {stats.recall.toFixed(2)}</span>
-                  <span>FPR {stats.false_positive_rate.toFixed(2)}</span>
-                </div>
-              </div>;
-            })}
-          </div>
-          <div className="benchmark-note"><ShieldCheck size={16}/><span>{benchmark?.note || "Benchmark data will appear once the backend is running."}</span></div>
+          {!incidents.length && <div className="empty-state"><ShieldCheck size={26}/><strong>No incidents recorded</strong><span>Detection results are displayed separately and are not automatically persisted.</span></div>}
         </section>}
 
         <footer><span>Cerebrus · Host Threat Detection</span><span><Clock3 size={13}/> Auto-refresh every 10 seconds</span></footer>
@@ -487,13 +425,13 @@ function App() {
 }
 
 function IncidentTable({ items, expanded = false }) {
-  if (!items.length) return <div className="empty-state">No incidents yet. Use “Run demo alert” to verify the workflow.</div>;
+  if (!items.length) return <div className="empty-state">No incidents have been recorded.</div>;
   return <div className="table-wrap"><table><thead><tr><th>SEVERITY</th><th>INCIDENT</th><th>SOURCE</th><th>TIME</th>{expanded && <th>DETAILS</th>}</tr></thead>
     <tbody>{items.map(item => <tr key={item.id}>
       <td><Severity level={item.severity}/></td>
-      <td><div className="incident-title">{item.title}{item.is_demo && <span className="demo-tag">DEMO</span>}</div><div className="incident-desc">{item.description}</div></td>
+      <td><div className="incident-title">{item.title}{item.is_demo && <span className="sample-tag" title="Controlled test event">TEST</span>}</div><div className="incident-desc">{item.description}</div></td>
       <td>{item.source}</td><td className="time-cell">{fmtTime(item.created_at)}</td>
-      {expanded && <td><details><summary>Evidence</summary><pre>{JSON.stringify(item.evidence, null, 2)}</pre></details></td>}
+      {expanded && <td><StructuredDetails title="View evidence" value={item.evidence} /></td>}
     </tr>)}</tbody>
   </table></div>;
 }

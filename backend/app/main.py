@@ -5,40 +5,60 @@ Two layers of endpoint:
 * Backward-compatible telemetry endpoints (`/api/overview`, `/api/processes`,
   `/api/ports`, `/api/incidents`, `/api/export`) that behave exactly as they did
   before this refactor, so the original demo flow keeps working.
-* Multi-module detection endpoints under `/api/detect/*`, where each module
-  reports its own signal, `/api/detect/scan` runs all of them and returns fused
-  verdicts, and only the fusion layer is allowed to create an incident.
+* Independent OS and network detection endpoints, plus URL, image, and explicit
+  URL/image fusion workflows under `/api/detect/*`. OS and network signals are
+  not included in phishing/image model-output fusion.
 
-Incidents are created in three explicit cases: an automated fused alert, the
-labelled synthetic demo alert, and a stored review verdict. Nothing else writes
-to the incident table.
+The workflow dispatcher does not persist incidents. Incident, demo, and review
+routes retain their separate persistence behavior.
 """
 
 from __future__ import annotations
 
 import base64
+import binascii
+from datetime import datetime, timezone
+import json
+import logging
 import os
-from typing import Any
+import sqlite3
+from typing import Any, Literal
+from urllib.parse import urlsplit
+from uuid import uuid4
 
-from fastapi import Body, FastAPI, HTTPException
+from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from . import config, demo_fixtures, fusion, store
+from . import (
+    config,
+    demo_fixtures,
+    demo_fusion_training_data,
+    demo_training_data,
+    fusion,
+    multimodal_fusion,
+    store,
+    training_data,
+)
 from .evaluation.benchmark import compare_strategies, make_demo_dataset
+from .ml import image_steganography, telemetry_anomaly, train_demo_fusion
+from .ml.image import image_service
+from .ml.phishing import predictor as phishing_predictor
 from .modules.network import sensor as network_sensor
 from .modules.os_monitor import sensor as os_sensor
 from .modules.phishing import analyzer as phishing
 from .modules.qr import scanner as qr_scanner
 from .schema import FusedVerdict, ModuleSignal, utc_now
 
+logger = logging.getLogger(__name__)
+
 app = FastAPI(
     title="Cerebrus Multi-Modal Threat Detection API",
     description=(
         "Four independent detection modules (OS telemetry, passive network, "
-        "phishing heuristics, image/QR) combined by a fusion engine that rewards "
-        "corroboration across independent channels."
+        "phishing rules and an offline URL classifier, image/QR) combined by a "
+        "fusion engine that rewards corroboration across independent channels."
     ),
     version="0.2.0",
 )
@@ -55,6 +75,10 @@ app.add_middleware(
 @app.on_event("startup")
 def startup() -> None:
     store.init_db()
+    telemetry_anomaly.model_status(config.MODULE_OS)
+    telemetry_anomaly.model_status(config.MODULE_NETWORK)
+    image_steganography.model_status()
+    image_service.model_status()
 
 
 # ---------------------------------------------------------------------------
@@ -77,23 +101,41 @@ def home() -> dict[str, Any]:
 
 @app.get("/api/health")
 def health() -> dict[str, Any]:
+    phishing_model = phishing_predictor.model_status()
+    os_model = telemetry_anomaly.model_status(config.MODULE_OS)
+    network_model = telemetry_anomaly.model_status(config.MODULE_NETWORK)
     return {
         "status": "ok",
         "time": utc_now(),
         "service": "Cerebrus",
         "modules": {
-            config.MODULE_OS: {"status": "ready", "collector": "psutil"},
+            config.MODULE_OS: {
+                "status": "ready",
+                "collector": "psutil",
+                "ml_model": os_model,
+            },
             config.MODULE_NETWORK: {
                 "status": "ready",
                 "collector": "psutil connection table (passive, no payload visibility)",
+                "ml_model": network_model,
             },
-            config.MODULE_PHISHING: {"status": "ready", "collector": "transparent heuristics"},
+            config.MODULE_PHISHING: {
+                "status": "ready",
+                "collector": (
+                    "transparent phishing rules + offline URL classifier"
+                    if phishing_model["status"] == "ready"
+                    else "transparent phishing rules"
+                ),
+                "ml_model": phishing_model,
+            },
             config.MODULE_QR: {
                 "status": "ready" if qr_scanner.CV2_AVAILABLE else "unavailable",
                 "collector": "opencv",
                 "detail": qr_scanner.CV2_ERROR,
+                "ml_model": image_steganography.model_status(),
             },
         },
+        "image_threat_model": image_service.model_status(),
     }
 
 
@@ -117,6 +159,33 @@ def evaluate_benchmark() -> dict[str, Any]:
             "reduces false positives and strengthens overall detection quality before a full ML model is trained."
         ),
     }
+
+
+@app.get("/api/demo/fusion-training-report")
+def demo_fusion_training_report_endpoint() -> dict[str, Any]:
+    """Return the saved synthetic holdout report, never a production benchmark."""
+    if not train_demo_fusion.REPORT_PATH.is_file():
+        raise HTTPException(
+            status_code=404,
+            detail=(
+                "Synthetic fusion report is unavailable. Run "
+                "`python -m app.ml.train_demo_fusion` from the backend directory."
+            ),
+        )
+    return json.loads(train_demo_fusion.REPORT_PATH.read_text(encoding="utf-8"))
+
+
+@app.get("/api/demo/fusion-predictions")
+def demo_fusion_predictions_endpoint(
+    limit: int = Query(default=12, ge=1, le=30),
+) -> dict[str, Any]:
+    """Run the isolated saved model on fictional held-out examples."""
+    try:
+        return train_demo_fusion.predict_demo_test_examples(limit)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 # ---------------------------------------------------------------------------
@@ -208,6 +277,166 @@ class ImageRequest(BaseModel):
     filename: str = "upload"
 
 
+class MultimodalRequest(BaseModel):
+    url: str | None = None
+    image_base64: str | None = None
+    filename: str = "upload"
+
+
+def _validate_detection_url(url: str) -> str:
+    candidate = url.strip()
+    if not candidate or any(character.isspace() for character in candidate):
+        raise HTTPException(status_code=422, detail="A valid URL is required.")
+    normalized = candidate if "://" in candidate else f"https://{candidate}"
+    try:
+        parsed = urlsplit(normalized)
+        port = parsed.port
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="The submitted URL is invalid.") from exc
+    if (
+        parsed.scheme.lower() not in {"http", "https"}
+        or not parsed.hostname
+        or (port is not None and not 1 <= port <= 65535)
+    ):
+        raise HTTPException(status_code=422, detail="The submitted URL is invalid.")
+    return candidate
+
+
+def _require_detection_url(url: str | None) -> str:
+    if not url or not url.strip():
+        raise HTTPException(status_code=400, detail="A URL is required for URL analysis.")
+    return _validate_detection_url(url)
+
+
+def _phishing_model_output(url: str) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    try:
+        signal = phishing.analyse_bare_url(url)
+    except (RuntimeError, ValueError, OSError, EOFError, KeyError, TypeError) as exc:
+        logger.exception("Phishing URL analysis failed for multimodal detection.")
+        return (
+            {"status": "unavailable", "detail": f"Phishing URL model failed: {exc}"},
+            None,
+        )
+
+    predictions = signal.telemetry.get("ml_url_predictions", [])
+    if not predictions:
+        status = phishing_predictor.model_status()
+        return (
+            {
+                "status": "unavailable",
+                "detail": status.get("detail", "The phishing URL model returned no prediction."),
+                "analysis": signal.to_dict(),
+            },
+            None,
+        )
+
+    prediction = predictions[0]
+    if not prediction.get("model_applied") or prediction.get("phishing_probability") is None:
+        return (
+            {
+                "modality": "phishing",
+                "status": "not_evaluated",
+                "detail": prediction.get(
+                    "exclusion_reason", "The phishing URL model did not evaluate this URL."
+                ),
+                "model": prediction.get("model"),
+                "analysis": signal.to_dict(),
+            },
+            None,
+        )
+
+    probability = float(prediction["phishing_probability"])
+    is_malicious = prediction["decision"] == "phishing"
+    output = {
+        "modality": "phishing",
+        "status": "ready",
+        "prediction": "phishing" if is_malicious else "not_phishing",
+        "is_malicious": is_malicious,
+        "probability": probability,
+        "confidence": max(probability, 1.0 - probability),
+        "model": prediction["model"],
+    }
+    return {**output, "analysis": signal.to_dict()}, output
+
+
+def _decode_image_base64(image_base64: str | None) -> bytes:
+    if not image_base64:
+        raise HTTPException(status_code=400, detail="image_base64 is required.")
+    max_base64_length = ((image_service.MAX_IMAGE_BYTES + 2) // 3) * 4
+    if len(image_base64) > max_base64_length:
+        raise HTTPException(
+            status_code=413,
+            detail=(
+                "Image exceeds the "
+                f"{image_service.MAX_IMAGE_BYTES // (1024 * 1024)} MB size limit."
+            ),
+        )
+    try:
+        image_bytes = base64.b64decode(image_base64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="image_base64 is not valid base64.") from exc
+    if not image_bytes:
+        raise HTTPException(status_code=400, detail="The uploaded image is empty.")
+    return image_bytes
+
+
+def _image_model_output(image_base64: str | None, filename: str) -> dict[str, Any]:
+    image_bytes = _decode_image_base64(image_base64)
+    try:
+        return image_service.predict_image(image_bytes, filename)
+    except image_service.InvalidImageError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except image_service.ImageModelUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+def _run_multimodal_analysis(payload: MultimodalRequest) -> dict[str, Any]:
+    """Run phishing and image inference, then fuse only those model outputs."""
+    url = _validate_detection_url(payload.url) if payload.url and payload.url.strip() else None
+    if not url and not payload.image_base64:
+        raise HTTPException(
+            status_code=400,
+            detail="Provide at least one of url or image_base64.",
+        )
+
+    phishing_result: dict[str, Any] = {"status": "not_provided"}
+    phishing_output: dict[str, Any] | None = None
+    image_result: dict[str, Any] = {"status": "not_provided"}
+    image_output: dict[str, Any] | None = None
+    model_errors: list[str] = []
+
+    if url:
+        phishing_result, phishing_output = _phishing_model_output(url)
+        if phishing_result["status"] == "unavailable":
+            model_errors.append(phishing_result.get("detail", "Phishing URL model unavailable."))
+
+    if payload.image_base64:
+        try:
+            image_result = _image_model_output(payload.image_base64, payload.filename)
+            image_output = image_result
+        except HTTPException as exc:
+            if exc.status_code != 503:
+                raise
+            image_result = {"status": "unavailable", "detail": exc.detail}
+            model_errors.append(str(exc.detail))
+
+    fusion_result = multimodal_fusion.fuse_model_outputs(phishing_output, image_output)
+    if fusion_result["status"] == "unavailable" and model_errors:
+        raise HTTPException(status_code=503, detail=" ".join(model_errors))
+
+    return {
+        "phishing": phishing_result,
+        "image": image_result,
+        "fusion": fusion_result,
+    }
+
+
+@app.post("/api/detect/multimodal")
+def detect_multimodal(payload: MultimodalRequest) -> dict[str, Any]:
+    """Compatibility route for the phishing/image fusion workflow."""
+    return _run_multimodal_analysis(payload)
+
+
 def _images_from_eml(raw: bytes) -> list[bytes]:
     """Pull inline images out of an .eml so QR codes in email are covered."""
     import email
@@ -245,6 +474,7 @@ def detect_qr(payload: ImageRequest) -> dict[str, Any]:
                 ).to_dict(),
                 "derived_signals": [],
                 "logo_capability": qr_scanner.logo_capability(),
+                "steganography_capability": qr_scanner.steganography_capability(),
             }
         results = []
         derived: list[dict[str, Any]] = []
@@ -257,6 +487,7 @@ def detect_qr(payload: ImageRequest) -> dict[str, Any]:
             "signals": results,
             "derived_signals": derived,
             "logo_capability": qr_scanner.logo_capability(),
+            "steganography_capability": qr_scanner.steganography_capability(),
         }
 
     if not payload.image_base64:
@@ -267,12 +498,18 @@ def detect_qr(payload: ImageRequest) -> dict[str, Any]:
         "signal": signal.to_dict(),
         "derived_signals": [s.to_dict() for s in derived],
         "logo_capability": qr_scanner.logo_capability(),
+        "steganography_capability": qr_scanner.steganography_capability(),
     }
 
 
 @app.get("/api/detect/qr/logo-capability")
 def logo_capability() -> dict[str, Any]:
     return qr_scanner.logo_capability()
+
+
+@app.get("/api/detect/qr/steganography-capability")
+def steganography_capability() -> dict[str, Any]:
+    return qr_scanner.steganography_capability()
 
 
 # ---------------------------------------------------------------------------
@@ -327,14 +564,97 @@ def _persist(verdicts: list[FusedVerdict], persist: bool) -> list[dict[str, Any]
 
 
 class ScanRequest(BaseModel):
-    persist: bool = True
+    workflow: Literal["url", "image", "fusion"]
+    url: str | None = None
+    image_base64: str | None = None
+    filename: str = "upload"
+
+
+class TrainingCaptureRequest(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
+    retain_raw: bool = True
+
+
+class TrainingLabelRequest(BaseModel):
+    label: Literal["benign", "malicious", "uncertain"]
+    reviewer_note: str = Field(min_length=10, max_length=2000)
+
+
+class OfflineTrainingEvent(BaseModel):
+    event_id: str
+    capture_id: str | None = None
+    observed_at: datetime | None = None
+    reviewed_at: datetime | None = None
+    subject: str | None = None
+    label: Literal["benign", "malicious", "uncertain"]
+    reviewer_note: str = Field(min_length=10, max_length=2000)
+    module_signals: list[dict[str, Any]]
+    raw_payload: dict[str, Any] | None = None
+
+
+class OfflineTrainingImportRequest(BaseModel):
+    events: list[OfflineTrainingEvent] = Field(min_length=1, max_length=1000)
+
+
+def _require_local_training_data_access(request: Request) -> None:
+    host = request.client.host if request.client else None
+    if not training_data.is_loopback(host):
+        raise HTTPException(
+            status_code=403,
+            detail="Training-data capture and review are restricted to loopback clients.",
+        )
+
+
+@app.get("/api/demo/training-data")
+def demo_training_data_endpoint() -> dict[str, Any]:
+    """Return clearly marked synthetic showcase rows, separate from real training data."""
+    return demo_training_data.build_demo_training_examples()
+
+
+@app.get("/api/demo/fusion-training-data")
+def demo_fusion_training_data_endpoint() -> dict[str, Any]:
+    """Return isolated synthetic fusion examples, never the reviewed training store."""
+    return demo_fusion_training_data.build_demo_fusion_dataset()
 
 
 @app.post("/api/detect/scan")
 def scan(payload: ScanRequest) -> dict[str, Any]:
-    """Run all applicable modules over the supplied input and fuse the results."""
-    data = payload.payload or {}
+    """Dispatch an explicitly selected URL, image, or phishing/image workflow."""
+    if payload.workflow == "url":
+        if payload.image_base64:
+            raise HTTPException(
+                status_code=422,
+                detail="image_base64 is not accepted for the url workflow.",
+            )
+        url = _require_detection_url(payload.url)
+        result, _ = _phishing_model_output(url)
+        if result["status"] == "unavailable":
+            raise HTTPException(status_code=503, detail=result.get("detail"))
+        return {"workflow": "url", "result": result}
+
+    if payload.workflow == "image":
+        if payload.url and payload.url.strip():
+            raise HTTPException(
+                status_code=422,
+                detail="url is not accepted for the image workflow.",
+            )
+        return {
+            "workflow": "image",
+            "result": _image_model_output(payload.image_base64, payload.filename),
+        }
+
+    result = _run_multimodal_analysis(
+        MultimodalRequest(
+            url=payload.url,
+            image_base64=payload.image_base64,
+            filename=payload.filename,
+        )
+    )
+    return {"workflow": "fusion", **result}
+
+
+def _training_capture_scan(data: dict[str, Any]) -> dict[str, Any]:
+    """Keep the reviewed-data capture workflow independent from interactive scan dispatch."""
     signals: list[ModuleSignal] = _host_signals()
 
     urls = data.get("urls") or ([data["url"]] if data.get("url") else [])
@@ -376,20 +696,159 @@ def scan(payload: ScanRequest) -> dict[str, Any]:
         for subject, group in _group_by_subject(signals).items()
     ]
     verdicts.sort(key=lambda v: v.final_score, reverse=True)
-    created = _persist(verdicts, payload.persist)
-
     return {
-        "generated_at": utc_now(),
         "verdicts": [v.to_dict() for v in verdicts],
-        "incidents_created": created,
-        "suppression": fusion.suppression_summary(verdicts),
-        "modules_consulted": sorted({s.module for s in signals}),
-        "disclaimer": (
-            "Fused scores rank items for review. They are not a determination that a "
-            "host or message is compromised, and the weights are documented engineering "
-            "judgement rather than values validated against a labelled attack dataset."
+    }
+
+
+@app.post("/api/training-data/events")
+def capture_training_events(
+    payload: TrainingCaptureRequest, request: Request
+) -> dict[str, Any]:
+    """Run a non-persistent scan and save separate, pending review groups."""
+    _require_local_training_data_access(request)
+    try:
+        training_data.validate_raw_payload(payload.payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
+
+    result = _training_capture_scan(payload.payload)
+    capture_id = str(uuid4())
+    observed_at = datetime.now(timezone.utc).isoformat()
+    events: list[dict[str, Any]] = []
+    for verdict in result["verdicts"]:
+        signals = training_data.validate_signals(verdict["signals"])
+        stores_content_evidence = any(
+            signal["module"] in {config.MODULE_PHISHING, config.MODULE_QR}
+            for signal in signals
+        )
+        events.append(
+            {
+                "event_id": str(uuid4()),
+                "capture_id": capture_id,
+                "observed_at": observed_at,
+                "source": "live",
+                "subject": verdict["subject"],
+                "label": "pending",
+                "reviewer_note": None,
+                "module_signals": signals,
+                "raw_payload": (
+                    payload.payload
+                    if payload.retain_raw and stores_content_evidence
+                    else None
+                ),
+            }
+        )
+    saved = store.create_training_events(events)
+    return {
+        "capture_id": capture_id,
+        "events": saved,
+        "raw_retention_days": store.TRAINING_RAW_RETENTION_DAYS,
+        "note": (
+            "Each event is a separate subject group. Do not treat groups from one scan "
+            "as correlated unless an analyst independently confirms that relationship. "
+            "Synthetic demo signals are not accepted as training data."
         ),
     }
+
+
+@app.post("/api/training-data/import")
+def import_training_events(
+    payload: OfflineTrainingImportRequest, request: Request
+) -> dict[str, Any]:
+    """Import already aligned and human-labeled events from an offline source."""
+    _require_local_training_data_access(request)
+    try:
+        events = training_data.validate_offline_events(
+            [event.model_dump(mode="json", exclude_unset=True) for event in payload.events]
+        )
+        saved = store.create_training_events(events)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(
+            status_code=409, detail="An imported event ID already exists."
+        ) from exc
+    return {"imported": len(saved), "events": saved}
+
+
+@app.get("/api/training-data/events")
+def list_training_events(
+    request: Request,
+    label: Literal["pending", "benign", "malicious", "uncertain"] | None = None,
+    limit: int = 100,
+) -> dict[str, Any]:
+    _require_local_training_data_access(request)
+    items = store.list_training_events(label, limit)
+    return {"items": items, "count": len(items)}
+
+
+@app.get("/api/training-data/events/{event_id}")
+def get_training_event(
+    event_id: str, request: Request, include_raw: bool = False
+) -> dict[str, Any]:
+    _require_local_training_data_access(request)
+    event = store.get_training_event(event_id, include_raw=include_raw)
+    if event is None:
+        raise HTTPException(status_code=404, detail="Training event not found.")
+    return event
+
+
+@app.patch("/api/training-data/events/{event_id}/label")
+def label_training_event(
+    event_id: str, payload: TrainingLabelRequest, request: Request
+) -> dict[str, Any]:
+    _require_local_training_data_access(request)
+    reviewer_note = payload.reviewer_note.strip()
+    if len(reviewer_note) < 10:
+        raise HTTPException(
+            status_code=422,
+            detail="reviewer_note must contain at least 10 non-whitespace characters.",
+        )
+    try:
+        event = store.label_training_event(
+            event_id, payload.label, reviewer_note
+        )
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(status_code=422, detail="Invalid training event label.") from exc
+    if event is not None:
+        return event
+    existing = store.get_training_event(event_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Training event not found.")
+    raise HTTPException(status_code=409, detail="Training event has already been reviewed.")
+
+
+@app.get("/api/training-data/export")
+def export_training_events(
+    request: Request, include_uncertain: bool = False
+) -> dict[str, Any]:
+    _require_local_training_data_access(request)
+    events = store.export_training_events(include_uncertain=include_uncertain)
+    return {
+        "events": events,
+        "count": len(events),
+        "labels_included": (
+            ["benign", "malicious", "uncertain"]
+            if include_uncertain
+            else ["benign", "malicious"]
+        ),
+        "raw_inputs_included": False,
+    }
+
+
+@app.delete("/api/training-data/events/{event_id}")
+def delete_training_event(event_id: str, request: Request) -> dict[str, Any]:
+    _require_local_training_data_access(request)
+    if not store.delete_training_event(event_id):
+        raise HTTPException(status_code=404, detail="Training event not found.")
+    return {"deleted": True, "event_id": event_id}
+
+
+@app.delete("/api/training-data/events")
+def delete_all_training_events(request: Request) -> dict[str, Any]:
+    _require_local_training_data_access(request)
+    return {"deleted": store.delete_all_training_events()}
 
 
 @app.get("/api/detect/fusion/config")
@@ -427,20 +886,20 @@ def incidents(limit: int = 100) -> dict[str, Any]:
 
 @app.post("/api/incidents/test")
 def create_test_incident() -> dict[str, Any]:
-    """Create a labelled synthetic alert to demonstrate the incident workflow."""
+    """Create a clearly labelled test alert to verify the incident workflow."""
     return store.record(
         severity="High",
-        title="Controlled demo alert",
+        title="Test alert",
         description=(
-            "Synthetic test event created by the reviewer-demo button. "
-            "This verifies alert storage and display; it is not evidence of a real attack."
+            "Controlled test record created to verify incident storage and display. "
+            "It is not evidence of a real attack."
         ),
-        source="Demo simulator",
+        source="Local workflow check",
         evidence={
-            "event_type": "synthetic_test",
+            "event_type": "test_event",
             "test": True,
             "recommended_action": (
-                "Confirm the event is labelled as a test and review the incident workflow."
+                "Confirm the test label and review the incident workflow."
             ),
         },
         is_demo=True,

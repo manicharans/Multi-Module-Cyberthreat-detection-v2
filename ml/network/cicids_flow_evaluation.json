@@ -1,0 +1,373 @@
+{
+  "model": "HistGradientBoostingClassifier",
+  "dataset": "CIC-IDS2017 MachineLearningCVE CSV files",
+  "task": "binary flow classification; BENIGN=0, every other dataset label=1",
+  "split": "Train on all non-Friday source files; test on all Friday source files. No random row split.",
+  "threshold": 0.5,
+  "seed": 42,
+  "max_sampled_rows_per_class_per_file": 20000,
+  "feature_count": 78,
+  "feature_names": [
+    "Destination Port",
+    "Flow Duration",
+    "Total Fwd Packets",
+    "Total Backward Packets",
+    "Total Length of Fwd Packets",
+    "Total Length of Bwd Packets",
+    "Fwd Packet Length Max",
+    "Fwd Packet Length Min",
+    "Fwd Packet Length Mean",
+    "Fwd Packet Length Std",
+    "Bwd Packet Length Max",
+    "Bwd Packet Length Min",
+    "Bwd Packet Length Mean",
+    "Bwd Packet Length Std",
+    "Flow Bytes/s",
+    "Flow Packets/s",
+    "Flow IAT Mean",
+    "Flow IAT Std",
+    "Flow IAT Max",
+    "Flow IAT Min",
+    "Fwd IAT Total",
+    "Fwd IAT Mean",
+    "Fwd IAT Std",
+    "Fwd IAT Max",
+    "Fwd IAT Min",
+    "Bwd IAT Total",
+    "Bwd IAT Mean",
+    "Bwd IAT Std",
+    "Bwd IAT Max",
+    "Bwd IAT Min",
+    "Fwd PSH Flags",
+    "Bwd PSH Flags",
+    "Fwd URG Flags",
+    "Bwd URG Flags",
+    "Fwd Header Length",
+    "Bwd Header Length",
+    "Fwd Packets/s",
+    "Bwd Packets/s",
+    "Min Packet Length",
+    "Max Packet Length",
+    "Packet Length Mean",
+    "Packet Length Std",
+    "Packet Length Variance",
+    "FIN Flag Count",
+    "SYN Flag Count",
+    "RST Flag Count",
+    "PSH Flag Count",
+    "ACK Flag Count",
+    "URG Flag Count",
+    "CWE Flag Count",
+    "ECE Flag Count",
+    "Down/Up Ratio",
+    "Average Packet Size",
+    "Avg Fwd Segment Size",
+    "Avg Bwd Segment Size",
+    "Fwd Header Length.1",
+    "Fwd Avg Bytes/Bulk",
+    "Fwd Avg Packets/Bulk",
+    "Fwd Avg Bulk Rate",
+    "Bwd Avg Bytes/Bulk",
+    "Bwd Avg Packets/Bulk",
+    "Bwd Avg Bulk Rate",
+    "Subflow Fwd Packets",
+    "Subflow Fwd Bytes",
+    "Subflow Bwd Packets",
+    "Subflow Bwd Bytes",
+    "Init_Win_bytes_forward",
+    "Init_Win_bytes_backward",
+    "act_data_pkt_fwd",
+    "min_seg_size_forward",
+    "Active Mean",
+    "Active Std",
+    "Active Max",
+    "Active Min",
+    "Idle Mean",
+    "Idle Std",
+    "Idle Max",
+    "Idle Min"
+  ],
+  "train_files": [
+    "Monday-WorkingHours.pcap_ISCX.csv",
+    "Thursday-WorkingHours-Afternoon-Infilteration.pcap_ISCX.csv",
+    "Thursday-WorkingHours-Morning-WebAttacks.pcap_ISCX.csv",
+    "Tuesday-WorkingHours.pcap_ISCX.csv",
+    "Wednesday-workingHours.pcap_ISCX.csv"
+  ],
+  "test_files": [
+    "Friday-WorkingHours-Afternoon-DDos.pcap_ISCX.csv",
+    "Friday-WorkingHours-Afternoon-PortScan.pcap_ISCX.csv",
+    "Friday-WorkingHours-Morning.pcap_ISCX.csv"
+  ],
+  "train_rows": 136051,
+  "test_rows": 101966,
+  "train_source_counts": {
+    "Monday-WorkingHours.pcap_ISCX.csv": {
+      "raw_label_counts": {
+        "BENIGN": 529918
+      },
+      "sampled_binary_counts": {
+        "benign": 20000,
+        "attack": 0
+      },
+      "sampled_raw_label_counts": {
+        "BENIGN": 20000
+      },
+      "rows_sampled": 20000
+    },
+    "Thursday-WorkingHours-Afternoon-Infilteration.pcap_ISCX.csv": {
+      "raw_label_counts": {
+        "BENIGN": 288566,
+        "Infiltration": 36
+      },
+      "sampled_binary_counts": {
+        "benign": 20000,
+        "attack": 36
+      },
+      "sampled_raw_label_counts": {
+        "BENIGN": 20000,
+        "Infiltration": 36
+      },
+      "rows_sampled": 20036
+    },
+    "Thursday-WorkingHours-Morning-WebAttacks.pcap_ISCX.csv": {
+      "raw_label_counts": {
+        "BENIGN": 168186,
+        "Web Attack \ufffd Brute Force": 1507,
+        "Web Attack \ufffd XSS": 652,
+        "Web Attack \ufffd Sql Injection": 21
+      },
+      "sampled_binary_counts": {
+        "benign": 20000,
+        "attack": 2180
+      },
+      "sampled_raw_label_counts": {
+        "BENIGN": 20000,
+        "Web Attack \ufffd Brute Force": 1507,
+        "Web Attack \ufffd XSS": 652,
+        "Web Attack \ufffd Sql Injection": 21
+      },
+      "rows_sampled": 22180
+    },
+    "Tuesday-WorkingHours.pcap_ISCX.csv": {
+      "raw_label_counts": {
+        "BENIGN": 432074,
+        "FTP-Patator": 7938,
+        "SSH-Patator": 5897
+      },
+      "sampled_binary_counts": {
+        "benign": 20000,
+        "attack": 13835
+      },
+      "sampled_raw_label_counts": {
+        "BENIGN": 20000,
+        "SSH-Patator": 5897,
+        "FTP-Patator": 7938
+      },
+      "rows_sampled": 33835
+    },
+    "Wednesday-workingHours.pcap_ISCX.csv": {
+      "raw_label_counts": {
+        "BENIGN": 440031,
+        "DoS slowloris": 5796,
+        "DoS Slowhttptest": 5499,
+        "DoS Hulk": 231073,
+        "DoS GoldenEye": 10293,
+        "Heartbleed": 11
+      },
+      "sampled_binary_counts": {
+        "benign": 20000,
+        "attack": 20000
+      },
+      "sampled_raw_label_counts": {
+        "BENIGN": 20000,
+        "DoS Slowhttptest": 705,
+        "DoS Hulk": 16348,
+        "DoS GoldenEye": 2233,
+        "DoS slowloris": 712,
+        "Heartbleed": 2
+      },
+      "rows_sampled": 40000
+    }
+  },
+  "test_source_counts": {
+    "Friday-WorkingHours-Afternoon-DDos.pcap_ISCX.csv": {
+      "raw_label_counts": {
+        "BENIGN": 97718,
+        "DDoS": 128027
+      },
+      "sampled_binary_counts": {
+        "benign": 20000,
+        "attack": 20000
+      },
+      "sampled_raw_label_counts": {
+        "BENIGN": 20000,
+        "DDoS": 20000
+      },
+      "rows_sampled": 40000
+    },
+    "Friday-WorkingHours-Afternoon-PortScan.pcap_ISCX.csv": {
+      "raw_label_counts": {
+        "BENIGN": 127537,
+        "PortScan": 158930
+      },
+      "sampled_binary_counts": {
+        "benign": 20000,
+        "attack": 20000
+      },
+      "sampled_raw_label_counts": {
+        "BENIGN": 20000,
+        "PortScan": 20000
+      },
+      "rows_sampled": 40000
+    },
+    "Friday-WorkingHours-Morning.pcap_ISCX.csv": {
+      "raw_label_counts": {
+        "BENIGN": 189067,
+        "Bot": 1966
+      },
+      "sampled_binary_counts": {
+        "benign": 20000,
+        "attack": 1966
+      },
+      "sampled_raw_label_counts": {
+        "BENIGN": 20000,
+        "Bot": 1966
+      },
+      "rows_sampled": 21966
+    }
+  },
+  "attack_type_metrics_at_0_5": {
+    "Bot": {
+      "test_sample_count": 1966,
+      "detected": 0,
+      "missed": 1966,
+      "recall_at_0_5": 0.0,
+      "present_in_training_sample": false,
+      "training_sample_count": 0,
+      "unseen_attack_family": true
+    },
+    "DDoS": {
+      "test_sample_count": 20000,
+      "detected": 12752,
+      "missed": 7248,
+      "recall_at_0_5": 0.6376,
+      "present_in_training_sample": false,
+      "training_sample_count": 0,
+      "unseen_attack_family": true
+    },
+    "PortScan": {
+      "test_sample_count": 20000,
+      "detected": 111,
+      "missed": 19889,
+      "recall_at_0_5": 0.0056,
+      "present_in_training_sample": false,
+      "training_sample_count": 0,
+      "unseen_attack_family": true
+    }
+  },
+  "attack_type_metrics_by_test_file_at_0_5": {
+    "Friday-WorkingHours-Afternoon-DDos.pcap_ISCX.csv": {
+      "DDoS": {
+        "test_sample_count": 20000,
+        "detected": 12752,
+        "missed": 7248,
+        "recall_at_0_5": 0.6376
+      }
+    },
+    "Friday-WorkingHours-Afternoon-PortScan.pcap_ISCX.csv": {
+      "PortScan": {
+        "test_sample_count": 20000,
+        "detected": 111,
+        "missed": 19889,
+        "recall_at_0_5": 0.0056
+      }
+    },
+    "Friday-WorkingHours-Morning.pcap_ISCX.csv": {
+      "Bot": {
+        "test_sample_count": 1966,
+        "detected": 0,
+        "missed": 1966,
+        "recall_at_0_5": 0.0
+      }
+    }
+  },
+  "threshold_diagnostics_not_threshold_selection": {
+    "0.1": {
+      "attack_recall": 0.3126,
+      "benign_false_positive_rate": 0.0014,
+      "attack_precision": 0.9939,
+      "true_positive": 13117,
+      "false_negative": 28849,
+      "false_positive": 81,
+      "true_negative": 59919
+    },
+    "0.25": {
+      "attack_recall": 0.3081,
+      "benign_false_positive_rate": 0.0008,
+      "attack_precision": 0.9961,
+      "true_positive": 12930,
+      "false_negative": 29036,
+      "false_positive": 50,
+      "true_negative": 59950
+    },
+    "0.5": {
+      "attack_recall": 0.3065,
+      "benign_false_positive_rate": 0.0004,
+      "attack_precision": 0.9981,
+      "true_positive": 12863,
+      "false_negative": 29103,
+      "false_positive": 24,
+      "true_negative": 59976
+    },
+    "0.75": {
+      "attack_recall": 0.2967,
+      "benign_false_positive_rate": 0.0003,
+      "attack_precision": 0.9988,
+      "true_positive": 12453,
+      "false_negative": 29513,
+      "false_positive": 15,
+      "true_negative": 59985
+    }
+  },
+  "integration_recommendation": {
+    "status": "reject_for_live_integration",
+    "reasons": [
+      "Sampled Friday holdout attack recall was 0.3065 at threshold 0.5.",
+      "Attack-family recall was below 0.5 for: Bot=0.0000, PortScan=0.0056.",
+      "CIC-IDS flow features do not match Cerebrus's live psutil socket-metadata features."
+    ]
+  },
+  "metrics": {
+    "accuracy_on_sampled_holdout": 0.7143,
+    "balanced_accuracy": 0.6531,
+    "precision_attack": 0.9981,
+    "recall_attack": 0.3065,
+    "f1_attack": 0.469,
+    "false_positive_rate": 0.0004,
+    "roc_auc": 0.7243,
+    "confusion_matrix_labels_benign_attack": [
+      [
+        59976,
+        24
+      ],
+      [
+        29103,
+        12863
+      ]
+    ],
+    "true_negative": 59976,
+    "false_positive": 24,
+    "false_negative": 29103,
+    "true_positive": 12863
+  },
+  "limitations": [
+    "The per-file class cap creates a sampled, approximately class-balanced holdout; accuracy and precision are not production prevalence estimates.",
+    "The binary model collapses all non-BENIGN labels; per-attack results show transfer to attack families not represented in training, not a multiclass attack classifier.",
+    "The threshold diagnostics are descriptive only; no threshold is selected or calibrated on the holdout.",
+    "This is a CIC-IDS2017 flow-feature evaluation, not a live-host evaluation.",
+    "CIC flow features are incompatible with Cerebrus's current psutil socket-metadata detector; this model is not integrated into live scans.",
+    "Dataset labels and capture conditions may not generalize to other networks or current traffic."
+  ],
+  "evaluated_at": "2026-11-12T07:58:32.366452+00:00"
+}

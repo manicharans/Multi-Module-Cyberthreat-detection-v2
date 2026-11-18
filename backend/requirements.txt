@@ -1,9 +1,16 @@
 fastapi>=0.115,<1.0
 uvicorn[standard]>=0.30,<1.0
 psutil>=6.0,<8.0
+joblib>=1.4,<2.0
+numpy>=1.24,<3.0
+pandas>=2.2,<3.0
+scikit-learn==1.7.2
 
 # Image/QR module. headless build: no GUI libraries, so it works on a server.
 opencv-python-headless>=4.9
+Pillow>=10,<13
+torch>=2.7,<3.0
+torchvision>=0.22,<1.0
 
 # Dev only
 pytest>=8.0

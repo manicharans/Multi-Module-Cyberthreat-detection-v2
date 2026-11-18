@@ -84,8 +84,8 @@ OS_EXPOSED_BIND_PORTS: Final[frozenset[int]] = frozenset({
 })
 
 OS_PROCESS_NAME_DENYLIST: Final[frozenset[str]] = frozenset({
-    "mimikatz.exe", "mimilib.exe", "sekurlsa.exe", "procdump.exe",
-    "lazagne.exe", "bloodhound.py", "psexec.exe", "psexesvc.exe",
+    "mimikatz", "mimilib", "sekurlsa", "procdump",
+    "lazagne", "bloodhound.py", "psexec", "psexesvc",
 })
 
 # Processes whose name suggests they impersonate a Windows system binary.
@@ -177,6 +177,11 @@ QR_MIN_DECODE_WIDTH: Final = 240
 QR_UPSCALE_FACTOR: Final = 4
 QR_MAX_IMAGE_BYTES: Final = 8 * 1024 * 1024
 QR_MAX_IMAGE_PIXELS: Final = 40_000_000
+
+# The source-limited steganography classifier may raise a review finding, but
+# cannot independently cross the single-module alert floor.
+IMAGE_STEGO_SCORE_CAP: Final = 0.69
+IMAGE_STEGO_REVIEW_CONFIDENCE: Final = 0.50
 
 # Payload schemes that are sensitive to surface even when the content looks
 # benign, because they hand an attacker a foothold or a payment target.

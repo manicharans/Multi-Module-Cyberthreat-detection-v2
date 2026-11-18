@@ -1,4 +1,4 @@
-﻿"""Image module: QR / barcode payload extraction, with a labelled logo stub.
+"""Image module: QR / barcode extraction and steganography screening.
 
 What is implemented
 -------------------
@@ -12,12 +12,8 @@ verdicts about the same artefact are not independent observations, and counting
 them as two agreeing modules would be exactly the false-confidence this project
 is supposed to avoid.
 
-What is NOT implemented
------------------------
-Brand/logo classification. A convincing detector needs a labelled image set and
-a trained model; neither exists yet. Rather than ship a random-weight classifier
-that would produce confident nonsense, the endpoint reports the capability as
-unavailable and says so. See ``logo_capability()``.
+Brand/logo classification remains unavailable: the available labelled image
+dataset covers steganography, not brands or logos.
 """
 
 from __future__ import annotations
@@ -28,6 +24,7 @@ import io
 from typing import Any
 
 from ... import config
+from ...ml import image_steganography
 from ..phishing.analyzer import PhishingInput, analyse, looks_like_url
 from ...schema import Finding, ModuleSignal
 
@@ -46,10 +43,8 @@ except Exception as exc:  # pragma: no cover
 
 LOGO_MODEL_STATE = "unavailable"
 LOGO_MODEL_NOTE = (
-    "Brand/logo classification is not implemented. It requires a labelled image "
-    "dataset and a trained model, neither of which exists in this repository. "
-    "No placeholder model is loaded, because a randomly-initialised classifier "
-    "would return confident incorrect labels."
+    "Brand/logo classification is unavailable. The image dataset in this repository "
+    "labels cover versus steganographic images, not brands or logos."
 )
 
 
@@ -58,7 +53,14 @@ def logo_capability() -> dict[str, Any]:
         "capability": "brand_logo_classification",
         "state": LOGO_MODEL_STATE,
         "note": LOGO_MODEL_NOTE,
-        "planned_location": "ml/qr (placeholder directory)",
+        "planned_location": "ml/qr",
+    }
+
+
+def steganography_capability() -> dict[str, Any]:
+    return {
+        "capability": "image_steganography_detection",
+        **image_steganography.model_status(),
     }
 
 
@@ -306,6 +308,45 @@ def analyse_image_bytes(data: bytes, filename: str = "upload") -> tuple[ModuleSi
     }
 
     qr_signal = _signal_from_payloads(subject, payloads, notes, telemetry)
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
+    stego_prediction = image_steganography.predict_stego(gray)
+    if stego_prediction is None:
+        capability = image_steganography.model_status()
+        qr_signal.telemetry["image_steganography"] = {
+            "status": capability["status"],
+            "detail": capability.get("detail"),
+        }
+        qr_signal.notes.append(capability["detail"])
+    else:
+        qr_signal.telemetry["image_steganography"] = {
+            "status": "ready",
+            **stego_prediction,
+        }
+        qr_signal.collector = "opencv QR/barcode decoder and local steganography model"
+        if stego_prediction["decision"] == "stego":
+            qr_signal.findings.append(
+                Finding(
+                    rule_id="IMAGE.ML.STEGANOGRAPHY",
+                    title="Image statistics resemble a steganographic image",
+                    detail=(
+                        "A local classifier trained on cropped BOSSBase cover images and "
+                        "WOW S-UNIWARD stego images at 0.4 bpp marked this image for review. "
+                        "This dataset-specific result is not proof of malicious content."
+                    ),
+                    observation=stego_prediction,
+                )
+            )
+            qr_signal.score = max(
+                qr_signal.score,
+                min(stego_prediction["risk_score"], config.IMAGE_STEGO_SCORE_CAP),
+            )
+            qr_signal.confidence = max(
+                qr_signal.confidence, config.IMAGE_STEGO_REVIEW_CONFIDENCE
+            )
+            qr_signal.notes.append(
+                "The dataset-specific steganography result is capped at review-level "
+                "confidence and cannot independently raise an alert."
+            )
 
     derived: list[ModuleSignal] = []
     for item in payloads:
