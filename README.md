@@ -12,48 +12,68 @@ Cerebrus is a local threat-monitoring and analysis platform built with FastAPI, 
 - Includes a clearly labelled synthetic incident example for controlled workflow demonstration.
 - Exports all incidents as JSON.
 
+## Current model summary
+- **URL:** Olaroti dataset + Random Forest + 31 locally extracted indicators; 92.50% accuracy, 94.27% precision, 90.50% recall, 92.35% F1, 96.75% ROC-AUC.
+- **Image:** Hugging Face-hosted image dataset + MobileNetV3-Small; best validation F1 40.45% and ROC-AUC 79.35% during the reported eight-epoch training run.
+- **Fusion:** decision-level URL/image fusion; OS and network results remain separate assessment channels.
+- **Host/network:** rule-based monitoring supplemented by optional Isolation Forest anomaly baselines.
+
 ## Machine learning and evaluation
 
 ### URL phishing model
-The active runtime model is `backend/app/ml/phishing/cerebrus_olaroti_rf.joblib`, a Random Forest classifier with 31 locally extracted URL indicators. The loader checks its feature order and class labels before enabling inference. It does not fetch submitted URLs. Reserved documentation and test domains are returned as `not_evaluated` rather than scored. Model probabilities are supporting evidence, not calibrated confidence.
+The active runtime model is `backend/app/ml/phishing/cerebrus_olaroti_rf.joblib`, a Random Forest classifier trained on the **Olaroti URL dataset** using 31 locally extracted URL indicators. The loader checks the feature order and class labels before enabling inference. It does not fetch submitted URLs. Reserved documentation and test domains are returned as `not_evaluated` rather than scored. Model probabilities are supporting evidence, not calibrated confidence.
 
-The artifact was serialized with scikit-learn 1.6.1, while `backend/requirements.txt` currently installs 1.7.2 for the other ML pipeline. The model loads and produces predictions in the project environment, but scikit-learn warns that cross-version pickle compatibility is not guaranteed. `/api/health` reports the artifact and runtime versions and exposes this warning. Validate this artifact on the intended deployment environment before relying on its results.
+The artifact was serialized with scikit-learn 1.6.1, while `backend/requirements.txt` currently installs 1.7.2 for the other ML pipeline. The model loads and produces predictions in the project environment, but scikit-learn warns that cross-version pickle compatibility is not guaranteed. `/api/health` reports the artifact and runtime versions and exposes this warning. Validate the artifact on the intended deployment environment before relying on its results.
 
-The repository also contains a separate PhiUSIIL research pipeline (`backend/app/ml/train_phishing.py` and `backend/app/ml/phishing_url.py`) using character n-gram TF-IDF, logistic-loss SGD, and sigmoid calibration. That pipeline is not wired into live scans and its saved metrics below do not describe the active Olaroti model.
+The current Olaroti evaluation uses a held-out test set. The reported performance is:
+- Dataset: Olaroti URL dataset
+- Accuracy: **0.9250 (92.50%)**
+- Precision: **0.9427 (94.27%)**
+- Recall: **0.9050 (90.50%)**
+- F1 Score: **0.9235 (92.35%)**
+- ROC-AUC: **0.9675 (96.75%)**
 
-The data split is grouped by domain to avoid leakage:
-- 60% training
-- 10% calibration
-- 10% threshold-validation
-- 20% untouched test
+Confusion matrix:
+```text
+[[945,  55],
+ [ 95, 905]]
+```
 
-The calibration step is fit on the calibration partition only, and the final phishing decision threshold is selected on the separate validation partition using maximum F1, without using the test partition for threshold selection.
+The corresponding counts are 945 true negatives, 55 false positives, 95 false negatives, and 905 true positives. These are dataset-specific evaluation results and should not be interpreted as real-world performance guarantees.
 
-The saved evaluation result from the trained model is:
-- Dataset: PhiUSIIL Phishing URL Dataset
-- Rows: 235,795
-- Test sample count: 46,721
-- Decision threshold: 0.356196
-- Accuracy: 0.9967
-- False positive rate: 0.0006
-- Phishing precision: 0.9992
-- Phishing recall: 0.9929
-- Phishing F1: 0.9961
-- ROC-AUC: 0.9987
-- Brier score: 0.0032
+### Image model
+The image detection module uses a separately trained **MobileNetV3-Small** classifier trained using a **Hugging Face-hosted image dataset**. The dataset contains 8,370 images, with 7,924 benign samples and 446 malicious samples. The data was divided into 6,879 training images, 739 validation images, and 752 test images.
 
-These are in-dataset results for the separate PhiUSIIL pipeline only. They are not results for the active Olaroti model and should not be interpreted as real-world performance.
+Images are converted to RGB, resized to 224x224, normalized using ImageNet statistics, and evaluated using the model's malicious-class probability with a 0.5 decision threshold. The trained checkpoint is stored at `backend/app/ml/image/image_model_best.pth`.
+
+During the reported eight-epoch training process, the best validation performance was:
+- Best validation F1: **0.4045 (40.45%)** at Epoch 7
+- Best validation ROC-AUC: **0.7935 (79.35%)** at Epoch 7
+- Epoch 7 training accuracy: **0.9328 (93.28%)**
+
+The final Epoch 8 training accuracy was 94.27%, with validation F1 of 38.00% and validation ROC-AUC of 76.17%. Training accuracy is reported separately from validation performance and is not used as the model's final generalization metric.
 
 ### Network and telemetry models
-The OS and network anomaly models are unsupervised baselines trained from locally collected telemetry. They are used to identify deviation from a trusted host baseline rather than to claim attack classification confidence. Their outputs are supplemental and are interpreted alongside the explicit rule-based checks.
+The OS and network anomaly models are unsupervised baselines trained from locally collected telemetry. They identify deviation from a trusted host baseline rather than claiming attack-classification confidence. Their outputs are supplemental and are interpreted alongside explicit rule-based checks.
 
-### Image model and URL/image fusion
-The image detector is the separately trained MobileNetV3-Small phishing/malicious-image classifier. It resizes RGB input to 224x224, applies ImageNet normalization, and uses the model's class-1 probability with a 0.5 decision threshold. The URL and image models remain independent; when requested together, their outputs are combined by the dedicated decision-level fusion layer. OS and network signals are not part of this fusion.
+### URL/image fusion
+The URL and image models remain independent and are combined only when both modalities are supplied to the dedicated decision-level fusion layer. OS and network signals are not part of this URL/image fusion path.
 
 The detection UI exposes three workflows: URL Analysis, Image Analysis, and URL + Image Fusion. URL-only and image-only analysis work independently. OS and network checks remain separate panels and endpoints.
 
+### Experimental models and evaluation-only candidates
+The repository may contain earlier research artifacts and evaluation scripts from model-selection experiments. These are not presented as the active Cerebrus URL or image models unless explicitly stated above.
+
+The CIC-IDS flow classifier is evaluation-only and is **not wired into live scans** because CIC-IDS flow statistics do not match the live sensor's psutil socket metadata. Its cross-day evaluation produced limited generalization on the sampled Friday data, so it was not promoted to the live detection pipeline.
+
+The optional image steganography candidate is also disabled. It is separate from the MobileNetV3-Small malicious-image classifier and is not used for uploaded-image maliciousness detection. The candidate is subject to a predefined deployment gate and remains disabled when that gate is not met.
+
+Synthetic fusion datasets and demo fusion models are demonstration-only. They must not be described as measured Cerebrus detector performance or as real collected incidents.
+
 ## Important scope note
-This project is a local threat-monitoring and research platform intended for review, validation, and controlled experimentation. It is not a production EDR or an antivirus control system. URL model results are dataset-specific; the active Olaroti probabilities are not calibrated confidence. Reserved documentation/test domains are explicitly excluded from model scoring. The phishing rules remain available if the model artifact is missing. A listening port, process name, or resource spike alone is not proof of compromise. OS permissions may limit process or socket visibility.
+This project is a local threat-monitoring and research platform intended for review, validation, and controlled experimentation. It is not a production EDR or an antivirus control system. URL and image model results are dataset-specific; model probabilities are supporting evidence rather than calibrated confidence. Reserved documentation/test domains are explicitly excluded from URL model scoring. The phishing rules remain available if the URL model artifact is missing. A listening port, process name, or resource spike alone is not proof of compromise. OS permissions may limit process or socket visibility.
+
+The Olaroti URL metrics and MobileNetV3-Small image metrics reported in this README are evaluation/training results for their respective datasets and validation procedures. They should not be interpreted as real-world detection rates.
 
 ## Requirements
 - Python 3.10+
@@ -126,13 +146,42 @@ The dashboard does not display the synthetic showcase datasets. If you discuss s
 - `DELETE /api/incidents` — clears local incident history for a clean demo
 
 ## Architecture
-Windows host -> independent OS and network checks -> React dashboard.
+Cerebrus combines independent detection channels behind a common FastAPI service and React dashboard.
 
-Submitted URL -> existing phishing model and rules -> URL result.
+```text
+                         CEREBRUS
+                            |
+                     React Dashboard
+                            |
+                       FastAPI API
+                            |
+          +-----------------+-----------------+
+          |                 |                 |
+     URL Analysis      Image Analysis     Host Monitoring
+          |                 |              +-------+-------+
+   Olaroti Random      MobileNetV3       OS Telemetry   Network
+   Forest + Rules         Small              |             |
+          |                 |                |             |
+          +--------+--------+                |             |
+                   |                         |             |
+             Decision-Level                 |             |
+                Fusion                      |             |
+                   |                         |             |
+                   v                         v             v
+              Fused Result             OS Assessment  Network Assessment
+                   |
+                   v
+             Incident / Evidence
+                   |
+                   v
+                JSON Export
+```
+
+Submitted URL -> Olaroti Random Forest + explainable phishing rules -> URL result.
 
 Uploaded image -> MobileNetV3-Small image model -> image result.
 
-URL result + image result (when both are supplied) -> decision-level phishing/image fusion -> fused assessment. OS and network results do not enter this fusion path.
+URL result + image result (when both are supplied) -> decision-level URL/image fusion -> fused assessment. OS and network results remain separate assessment channels and do not enter this fusion path.
 
 ## Project structure
 ```text
@@ -140,7 +189,7 @@ backend/
 	app/
 		main.py                 # FastAPI entry point and API routes
 		ml/
-			train_phishing.py    # Group-held-out URL model training/evaluation
+			train_phishing.py    # URL-model training/evaluation utilities
 			phishing/
 				predictor.py       # Olaroti URL feature extraction and inference
 				cerebrus_olaroti_rf.joblib
@@ -160,7 +209,7 @@ backend/
 frontend/                   # Existing React/Vite dashboard
 ml/
 	network/
-	phishing/                   # Previous URL model artifacts and evaluation reports
+	phishing/                   # Active Olaroti URL model and related artifacts
 	qr/
 datasets/
 evaluation/
@@ -191,14 +240,10 @@ Train it from the repository root using the backend environment:
 ```
 The trainer writes a candidate model and grouped diagnostic report under `ml/qr/`. Its threshold is selected on a separate grouped validation partition under a 5% false-positive-rate cap; the diagnostic holdout is not used for threshold selection. A candidate is loaded for steganography screening only if it meets the grouped holdout deployment gate (ROC-AUC at least 0.75, false-positive rate at most 10%, and recall at least 50%). The current subset's results do not meet that gate, so this steganography candidate is not enabled for uploaded images. The separately trained malicious-image classifier described above is independent of this candidate. The holdout is diagnostic, not an independent final benchmark, because model and feature experiments have already been performed on this subset. `/api/health` and `/api/detect/qr/steganography-capability` report the candidate status. Even a future passing result would be source-dataset-specific, not a calibrated maliciousness probability or evidence that an image is harmful.
 
-### Retraining the URL classifier
-The following command retrains the separate PhiUSIIL research pipeline; it does **not** replace the active Olaroti artifact used by the live detector.
+### URL model evaluation and retraining
+The active live URL artifact is the Olaroti Random Forest at `backend/app/ml/phishing/cerebrus_olaroti_rf.joblib`. The final reported Olaroti metrics above are the evaluation results for the current model and should be used in the project report and presentation.
 
-The PhiUSIIL CSV is excluded from Git. To retrain, place it at `datasets/phiusiil+phishing+url+dataset/PhiUSIIL_Phishing_URL_Dataset.csv`, then run from the repository root:
-```powershell
-.\backend\.venv\Scripts\python.exe .\backend\app\ml\train_phishing.py
-```
-The script splits by domain into train, calibration, threshold-validation, and untouched test partitions (approximately 60/10/10/20, with no domain shared across partitions). It fits a sigmoid probability calibrator on the calibration partition, selects the phishing threshold by F1 on the separate threshold-validation partition, and reports accuracy, phishing precision/recall/F1, false-positive rate, ROC-AUC, and Brier score on the test partition. The saved classifier is fitted only on its training partition and its calibrator on the separate calibration partition; retraining remains deterministic. The report is saved under `ml/phishing/`. Restart the backend after retraining. Calibration improves score reliability on this dataset split but does not guarantee calibration under changing real-world prevalence or domain drift. The runtime requires the scikit-learn version declared in `backend/requirements.txt`; retrain after changing that version.
+If the Olaroti training/evaluation script is updated, regenerate the evaluation report using the same held-out evaluation protocol before replacing the metrics documented here. Do not substitute metrics from earlier research datasets for the active Olaroti model.
 
 For an offline check with the existing CIC-IDS flow dataset, run from `backend/`:
 ```powershell
@@ -224,13 +269,9 @@ Train separate host and passive-network models (at least 100 visible samples per
 The trainer uses the last 20% of chronologically ordered baseline samples as a normal-only holdout and reports its anomaly rate. This is not a detection-performance metric. Artifacts are written to `ml/telemetry/`; restart the backend to load them. `/api/health` reports whether each optional model is available. Model findings are supplementary to existing rules and indicate deviation from the collected baseline, not maliciousness; their risk scores are heuristic, not calibrated probabilities. The network model uses passive socket metadata and is not trained on CIC-IDS flow features, which the current live collector does not provide. Fusion remains rule-based until aligned, labeled data exists across detectors.
 
 ### Collecting reviewed fusion examples
-Training examples used for model fitting need an explicit human-reviewed label or a label from a documented benchmark source, and detector signals that describe the **same subject/event**. Existing PhiUSIIL URL labels and CIC-IDS flow labels are separate datasets; they do not supply shared event IDs or host/QR evidence, so importing either dataset alone does not create multimodal fusion examples. Do not copy the synthetic `/api/incidents/test*` signals into training data.
+Training examples used for model fitting need an explicit human-reviewed label or a label from a documented benchmark source, and detector signals that describe the **same subject/event**. The current Olaroti URL evaluation and image dataset provide single-modality labels; they do not by themselves create aligned URL+image+host+network events. Do not copy the synthetic `/api/incidents/test*` signals into training data.
 
-To populate the local reviewed-data store with 200 real, source-labeled URL examples from the locally available PhiUSIIL CSV, run from `backend/`:
-```powershell
-.\.venv\Scripts\python.exe -m app.ml.import_phiusiil_training_samples
-```
-The importer selects 100 legitimate and 100 phishing records, mapping them to `benign` and `malicious`; the source has no `uncertain` class, so this import adds zero uncertain records. Event observation timestamps are left null because the source does not provide per-URL times; `created_at` records when each row was imported. Raw URLs follow the store's 30-day retention policy. The phishing model was trained on this same corpus, so its saved detector scores are in-sample and are not independent evaluation results. These are single-module URL examples, not aligned fusion records, and the importer does not retrain the model. Re-running it is idempotent.
+The current URL and image models therefore remain independently trained. The live URL/image fusion layer is decision-level and does not claim to be a learned multimodal model. Future learned fusion requires independently validated, time-aligned and labelled multimodal examples.
 
 The separate `GET /api/demo/training-data` API route still returns 60 deterministic fictional examples and illustrative mock metrics. It is not linked from the dashboard, does not write into the reviewed training store or real evaluation endpoint, and must not be described as measured detector performance or real collected incidents.
 
@@ -275,12 +316,14 @@ Raw input retention is enabled by default for submitted message/image content wh
 This workflow records and labels data; it does not yet train an ML fusion model. First review the dataset for real event alignment, class balance, duplicates, and leakage, then define a time/group-held-out evaluation before fitting any candidate. Until then, the current explainable fusion remains authoritative.
 
 #### Obtaining malicious examples
-Do not create a malicious label from a detector alert, an anomaly score, or an unverified simulation. For detector-specific evaluation, use established datasets that provide labels and provenance: the local CIC-IDS files contain labeled network flows, while PhiUSIIL contains labeled URLs. These test their respective data types only; CIC-IDS flow columns cannot be mapped to the live psutil socket features and neither dataset creates cross-modal event alignment.
+Do not create a malicious label from a detector alert, an anomaly score, or an unverified simulation. For detector-specific evaluation, use established datasets that provide labels and provenance. The Olaroti dataset is used for the current URL model, while the image model uses the documented Hugging Face-hosted image dataset. These datasets test their respective modalities only and do not by themselves create cross-modal event alignment.
 
 For genuinely aligned multimodal malicious examples, use either a properly authorized incident dataset with shared event/time identifiers across modalities, or a separately isolated lab whose scenario has independently known ground truth and synchronized collection. Keep lab and real-incident sources distinct, record scenario/run provenance, and report simulated results as simulated. Do not run suspicious samples or emulation on this everyday host. The current import route supports already-reviewed records; it does not generate malicious activity or infer labels.
 
-## Next steps after the review
-- Evaluate the URL model on additional independently sourced datasets and calibrate its probabilities before making performance claims.
-- Collect independently validated, time-aligned host, network, phishing, and QR evidence before training or evaluating a fusion model.
-- Add authentication if exposed beyond localhost.
+## Next steps
+- Evaluate the Olaroti URL model on additional independently sourced datasets and improve probability calibration before making broader performance claims.
+- Improve validation and generalization of the MobileNetV3-Small image detector using additional independently sourced image data.
+- Collect independently validated, time-aligned host, network, URL, and image evidence before training or evaluating a learned multimodal fusion model.
+- Extend continuous network monitoring beyond the current passive socket-based telemetry.
+- Add authentication if the platform is exposed beyond localhost.
 - Add structured logging, retention controls, and permission-aware collection.
